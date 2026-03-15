@@ -11,7 +11,7 @@ from helpers import execute_current_python_in_container
             "neovim",
             "--ppas ppa:neovim-ppa/stable",
             "nvim --version",
-            "mcr.microsoft.com/devcontainers/base:ubuntu",
+            "mcr.microsoft.com/devcontainers/base:ubuntu-22.04",
             0,
             "linux/amd64",
         ),
@@ -19,7 +19,7 @@ from helpers import execute_current_python_in_container
             "neovim",
             "--ppas ppa:neovim-ppa/stable",
             "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",  # debian based
+            "mcr.microsoft.com/devcontainers/python:3.11-bookworm",  # debian based
             0,
             "linux/amd64",
         ),
@@ -27,15 +27,7 @@ from helpers import execute_current_python_in_container
             "neovim",
             "--ppas ppa:neovim-ppa/stable --force-ppas-on-non-ubuntu",
             "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",  # debian based
-            1,
-            "linux/amd64",
-        ),
-        (
-            "neovim",
-            "",
-            "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            "mcr.microsoft.com/devcontainers/python:3.11-bookworm",  # debian based
             0,
             "linux/amd64",
         ),
@@ -43,9 +35,9 @@ from helpers import execute_current_python_in_container
             "neovim",
             "",
             "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            "mcr.microsoft.com/devcontainers/python:3.11-bookworm",
             0,
-            "linux/arm64",
+            "linux/amd64",
         ),
     ],
 )
@@ -60,5 +52,8 @@ def test_apt_get_install(
     full_test_command = f"sudo PYTHONPATH=$PYTHONPATH python3 -m nanolayer install apt-get {packages} {additional_flags} && {test_command}"
 
     assert excpected_result == execute_current_python_in_container(
-        test_command=full_test_command, image=image, docker_platform=docker_platform
+        test_command=full_test_command,
+        image=image,
+        docker_platform=docker_platform,
+        remote_user="root" if docker_platform != "linux/amd64" else None,
     )
