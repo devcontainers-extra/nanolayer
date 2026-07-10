@@ -40,6 +40,10 @@ class GHReleaseInstaller:
 
         if "User-Agent" not in headers:
             headers["User-Agent"] = "nanolayer"
+        
+        github_token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if github_token:
+            headers["Authorization"] = f"Bearer {github_token}"
 
         request = urllib.request.Request(url=url, headers=headers)
 

@@ -1,4 +1,5 @@
 import json
+import os
 import urllib
 import urllib.request
 from importlib.metadata import version
@@ -13,19 +14,26 @@ def _resolve_package_version(package: str) -> str:
 
 
 def _get_latest_release(repo: str) -> str:
-    response = urllib.request.urlopen(
-        f"https://api.github.com/repos/{repo}/releases/latest"
-    )  # nosec
+    headers = {}
+    github_token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    
+    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers=headers)
+    response = urllib.request.urlopen(request)  # nosec
     response_json = json.loads(response.read())
     resolved_version = response_json["name"]
     return resolved_version
 
 
 def _get_github_tags(repo: str) -> List[str]:
-    # todo: solve rate limitting issue
-    response = urllib.request.urlopen(
-        f"https://api.github.com/repos/{repo}/tags"
-    )  # nosec
+    headers = {}
+    github_token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    
+    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/tags", headers=headers)
+    response = urllib.request.urlopen(request)  # nosec
     return [tag["name"] for tag in json.loads(response.read())]
 
 

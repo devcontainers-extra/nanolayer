@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import re
 import urllib
 from copy import deepcopy
@@ -125,9 +126,13 @@ class AssetResolver:
     @classmethod
     def _get_release_dict(cls, repo: str, tag: str) -> Dict[str, Any]:
         try:
-            response = urllib.request.urlopen(
-                f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
-            )  # nosec
+            headers = {}
+            github_token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+            if github_token:
+                headers["Authorization"] = f"Bearer {github_token}"
+            
+            request = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers=headers)
+            response = urllib.request.urlopen(request)  # nosec
         except HTTPError as e:
             if e.code == 404:
                 raise cls.NoReleaseError(
