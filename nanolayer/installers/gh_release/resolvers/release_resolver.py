@@ -54,6 +54,10 @@ class ReleaseResolver:
             normalized_value[0].isalpha() or normalized_value[0].isdigit()
         )
 
+    @staticmethod
+    def _version_sort_key(version: str) -> str:
+        return version.removeprefix("v").removeprefix("V")
+    
     @classmethod
     def get_latest_git_version_tag(
         cls, repo: str, release_tag_regex: Optional[str] = None
@@ -73,8 +77,8 @@ class ReleaseResolver:
                 f"No valid git version tags found for repo: {repo}"
             )
 
-        return str(natsorted(valid_versions)[-1])
-
+        return str(natsorted(valid_versions, key=cls._version_sort_key)[-1])
+    
     @classmethod
     def get_latest_release_tag(
         cls, repo: str, release_tag_regex: Optional[str] = None
@@ -90,7 +94,7 @@ class ReleaseResolver:
             raise cls.ReleaseResolverError(
                 f"No release tags found for repo: {repo}"
             )
-        return str(natsorted(release_tags)[-1])
+        return str(natsorted(release_tags, key=cls._version_sort_key)[-1])
 
     @classmethod
     def _git_exists(cls) -> bool:
