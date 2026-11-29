@@ -1,5 +1,5 @@
 import pytest
-from helpers import execute_current_python_in_container
+from helpers import execute_current_python_in_container, get_container_repo_dir
 
 DEBIAN_IMAGE = "mcr.microsoft.com/devcontainers/python:3.14-bookworm"
 ALPINE_IMAGE = "python:3.14-alpine"
@@ -226,8 +226,10 @@ def test_gh_release_install(
     flags: str,
     docker_platform: str,
 ) -> None:
+    container_repo_dir = get_container_repo_dir()
     full_test_command = (
-        f"$(command -v sudo || true) PYTHONPATH=$PYTHONPATH "
+        f"if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi && "
+        f"$SUDO env PYTHONPATH={container_repo_dir} "
         f"python3 -m nanolayer install gh-release {repo} {target} {flags} "
         f"&& {test_command}"
     )

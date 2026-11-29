@@ -1,5 +1,5 @@
 import pytest
-from helpers import execute_current_python_in_container
+from helpers import execute_current_python_in_container, get_container_repo_dir
 
 
 @pytest.mark.parametrize(
@@ -55,8 +55,10 @@ def test_apt_get_install(
     expected_result: int,
     docker_platform: str,
 ) -> None:
+    container_repo_dir = get_container_repo_dir()
     full_test_command = (
-        f"sudo PYTHONPATH=$PYTHONPATH python3 -m nanolayer install apt-get "
+        f"if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi && "
+        f"$SUDO env PYTHONPATH={container_repo_dir} python3 -m nanolayer install apt-get "
         f"{packages} {additional_flags} && {test_command}"
     )
 
