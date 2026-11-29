@@ -15,6 +15,9 @@ jobs:
   python-publish:
     needs: [release-publish]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@v7
@@ -27,13 +30,15 @@ jobs:
           python-version: "3.14"
 
       - name: Build Python Package
+        env:
+          PYPI_PACKAGE_NAME: ${{ vars.PYPI_PACKAGE_NAME }}
         run: |
           python -m pip install --upgrade pip
           python -m pip install --upgrade build setuptools wheel setuptools-scm
           python -m build --wheel
 
       - name: Publish Python Package
-        uses: pypa/gh-action-pypi-publish@v1.14
+        uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          user: __token__
           password: ${{ secrets.PYPI_API_TOKEN }}
+          repository-url: ${{ vars.PYPI_REPOSITORY_URL || 'https://upload.pypi.org/legacy/' }}
