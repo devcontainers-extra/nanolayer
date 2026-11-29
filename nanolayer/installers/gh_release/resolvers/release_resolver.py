@@ -5,6 +5,9 @@ import shutil
 from typing import Optional
 
 import invoke
+from nanolayer.utils.invoker_patch import apply_invoke_bytes_to_read_patch
+apply_invoke_bytes_to_read_patch()
+
 from natsort import natsorted
 
 from nanolayer.utils.github import github_urlopen
@@ -26,8 +29,9 @@ class ReleaseResolver:
     def get_version_tags(
         cls, repo: str, release_tag_regex: Optional[str] = None
     ) -> list[str]:
+        apply_invoke_bytes_to_read_patch()
         response = invoke.run(
-            f"git ls-remote --tags https://github.com/{repo}",
+            f"GIT_TERMINAL_PROMPT=0 git ls-remote --tags https://github.com/{repo}",
             pty=True,
             hide=True,
             warn=True,

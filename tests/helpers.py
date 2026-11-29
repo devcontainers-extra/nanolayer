@@ -10,8 +10,18 @@ from pathlib import Path
 from typing import Optional
 
 import git
-import invoke
 
+import invoke
+from nanolayer.utils.invoker_patch import apply_invoke_bytes_to_read_patch
+apply_invoke_bytes_to_read_patch()
+
+def get_container_repo_dir() -> str:
+    repo = git.Repo(".", search_parent_directories=True)
+    if repo.working_tree_dir is None:
+        raise RuntimeError("Could not determine git working tree directory")
+    working_tree_dir = str(repo.working_tree_dir)
+    target_mounts_location = f"/mnt/{platform.node()}"
+    return os.path.join(target_mounts_location, working_tree_dir.strip("/"))
 
 def _host_docker_platform() -> str:
     machine = platform.machine().lower()
@@ -57,7 +67,11 @@ def _generate_test_feature(
     if requirements_file is not None:
         shutil.copyfile(requirements_file, src_dir / "requirements.txt")
         install_lines.append(
-            'python3 -m pip --version >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends python3-pip)'
+            "if ! python3 -m pip --version >/dev/null 2>&1; then "
+            'if command -v apk >/dev/null 2>&1; then apk add --no-cache py3-pip; '
+            'elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y --no-install-recommends python3-pip; '
+            'else echo "No supported package manager found to install pip" >&2; exit 1; fi; '
+            "fi"
         )
         install_lines.append(
             'python3 -m pip install --no-cache-dir --break-system-packages -r "$(dirname "$0")/requirements.txt"'
@@ -79,8 +93,8 @@ def _generate_test_feature(
         json.dumps(scenarios_json, indent=4), encoding="utf-8"
     )
 
-    test_sh = f"#!/bin/sh\nset -e\n{test_command}\n"
-    _write_executable(test_dir / "test_.sh", test_sh)
+    test_sh = f"#!/bin/sh\nset -e\n{test_command.replace('\r', '')}\n"
+    (test_dir / "test_.sh").write_bytes(test_sh.encode("utf-8"))
 
 
 def execute_current_python_in_container(
@@ -132,18 +146,18 @@ def execute_current_python_in_container(
     if repo.working_tree_dir is None:
         raise RuntimeError("Could not determine git working tree directory")
     working_tree_dir = str(repo.working_tree_dir)
+    container_repo_dir = get_container_repo_dir()
     mounts.append(
         {
             "source": working_tree_dir,
-            "target": os.path.join(
-                target_mounts_location, working_tree_dir.strip("/")
-            ),
+            "target": container_repo_dir,
             "type": "bind",
         }
     )
 
+    pythonpath_entries = [mount["target"] for mount in mounts]
     container_env = {
-        "PYTHONPATH": ":".join(mount["target"] for mount in mounts),
+        "PYTHONPATH": ":".join(pythonpath_entries),
     }
 
     github_token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
@@ -177,6 +191,7 @@ def execute_current_python_in_container(
 
         print(full_run_cmd)
 
+        apply_invoke_bytes_to_read_patch()
         response = invoke.run(
             full_run_cmd,
             out_stream=sys.stdout,

@@ -5,6 +5,9 @@ import shutil
 from typing import Optional, Type
 
 import invoke
+from nanolayer.utils.invoker_patch import apply_invoke_bytes_to_read_patch
+apply_invoke_bytes_to_read_patch()
+
 
 # Some processes print UTF-8 while container stdout/stderr may default to ASCII,
 # causing UnicodeEncodeError without explicit UTF-8 reconfiguration.
@@ -40,6 +43,7 @@ class Invoker:
         clean_history: bool = True,
         envs: Optional[dict[str, str]] = None,
     ) -> int:
+        apply_invoke_bytes_to_read_patch()
         Invoker.check_root_privileges()
 
         env = dict(envs) if envs is not None else {}
