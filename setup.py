@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from packaging.requirements import Requirement
 from setuptools import find_packages, setup
@@ -16,8 +17,8 @@ def load_requirements(filename: str) -> list[str]:
 
 
 setup(
-    name="nanolayer",
-    author="Daniel Braun, Michael Mamanakis",
+    name=os.environ.get("PYPI_PACKAGE_NAME") or "nanolayer",
+    author="devcontainers-extra",
     use_scm_version=True,
     packages=find_packages(exclude=("tests", "tests.*")),
     install_requires=load_requirements("requirements.txt"),
