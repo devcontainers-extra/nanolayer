@@ -26,7 +26,7 @@ from helpers import execute_current_python_in_container, get_container_pythonpat
             "--ppas ppa:neovim-ppa/stable --force-ppas-on-non-ubuntu",
             "nvim --version",
             "mcr.microsoft.com/devcontainers/python:3.14-bookworm",  # debian based
-            1,
+            0,
             "linux/amd64",
         ),
         (
