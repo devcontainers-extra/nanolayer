@@ -1,29 +1,32 @@
 import os
 import platform
 from enum import Enum
-from typing import Dict
+from typing import Optional
 
 
 class EnvFile:
     @staticmethod
-    def parse(path: str) -> Dict[str, str]:
-        with open(path, "r") as f:
-            return dict(
-                tuple(line.replace("\n", "").split("="))
-                for line in f.readlines()
-                if not line.startswith("#")
-            )
+    def parse(path: str) -> dict[str, str]:
+        items: dict[str, str] = {}
+        with open(path, "r", encoding="utf-8") as f:
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                items[key.strip()] = value.strip().strip('"').strip("'")
+        return items
 
 
 class ProcFile:
     @staticmethod
-    def parse(path: str) -> Dict[str, str]:
-        items = {}
-        with open(path, "r") as f:
-            for line in f.readlines():
-                splitted_values = line.split(":")
-                if len(splitted_values) == 2:
-                    items[splitted_values[0].strip()] = splitted_values[1].strip()
+    def parse(path: str) -> dict[str, str]:
+        items: dict[str, str] = {}
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                if ":" in line:
+                    key, value = line.split(":", 1)
+                    items[key.strip()] = value.strip()
         return items
 
 
@@ -73,19 +76,18 @@ class LinuxInformationDesk:
             return cls.Architecture.ARM32
         if "s390" in architecture:
             return cls.Architecture.S390
-        else:
-            return cls.Architecture.OTHER
+        return cls.Architecture.OTHER
 
     class LinuxReleaseID(Enum):
-        ubuntu: str = "ubuntu"
-        debian: str = "debian"
-        alpine: str = "alpine"
-        rhel: str = "rhel"
-        fedora: str = "fedora"
-        opensuse: str = "opensuse"
-        raspbian: str = "raspbian"
-        manjaro: str = "manjaro"
-        arch: str = "arch"
+        ubuntu = "ubuntu"
+        debian = "debian"
+        alpine = "alpine"
+        rhel = "rhel"
+        fedora = "fedora"
+        opensuse = "opensuse"
+        raspbian = "raspbian"
+        manjaro = "manjaro"
+        arch = "arch"
 
     @classmethod
     def _get_release_id_str(cls, id_like: bool = False) -> str:
@@ -94,7 +96,7 @@ class LinuxInformationDesk:
         parsed_os_release = EnvFile.parse(cls.OS_RELEASE_PATH)
 
         if id_like:
-            os_release_id = parsed_os_release.get("ID_LIKE", None)
+            os_release_id = parsed_os_release.get("ID_LIKE")
             if os_release_id is None:
                 os_release_id = parsed_os_release["ID"]
         else:
@@ -108,35 +110,39 @@ class LinuxInformationDesk:
 
         if "32" in bitness:
             return cls.Bitness.B32BIT
-        elif "64" in bitness:
+        if "64" in bitness:
             return cls.Bitness.B64BIT
-        else:
-            raise ValueError(f"could not resolve bitness: {bitness}")
+        raise ValueError(f"could not resolve bitness: {bitness}")
 
     @classmethod
     def get_release_id(
         cls, id_like: bool = False
-    ) -> "LinuxInformationDesk.LinuxReleaseID":
+    ) -> Optional["LinuxInformationDesk.LinuxReleaseID"]:
         assert cls.has_root_privileges()
 
         os_release_id = cls._get_release_id_str(id_like=id_like).lower()
 
         if "ubuntu" in os_release_id:
             return cls.LinuxReleaseID.ubuntu
-        elif "debian" in os_release_id:
+        if "debian" in os_release_id:
             return cls.LinuxReleaseID.debian
-        elif "alpine" in os_release_id:
+        if "alpine" in os_release_id:
             return cls.LinuxReleaseID.alpine
-        elif "fedora" in os_release_id:
+        if "fedora" in os_release_id:
             return cls.LinuxReleaseID.fedora
-        elif "opensuse" in os_release_id:
+        if "opensuse" in os_release_id:
             return cls.LinuxReleaseID.opensuse
-        elif "rhel" in os_release_id:
+        if "rhel" in os_release_id:
             return cls.LinuxReleaseID.rhel
-        elif "raspbian" in os_release_id:
+        if "raspbian" in os_release_id:
             return cls.LinuxReleaseID.raspbian
+        if "manjaro" in os_release_id:
+            return cls.LinuxReleaseID.manjaro
+        if "arch" in os_release_id:
+            return cls.LinuxReleaseID.arch
+        return None
 
     @staticmethod
     def has_root_privileges() -> bool:
         # credit: https://stackoverflow.com/a/69134255/5922329
-        return os.environ.get("SUDO_UID") or os.geteuid() == 0
+        return bool(os.environ.get("SUDO_UID")) or os.geteuid() == 0

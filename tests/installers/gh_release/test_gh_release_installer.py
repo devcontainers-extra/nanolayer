@@ -1,17 +1,17 @@
-from typing import List, Optional
-
 import pytest
 from helpers import execute_current_python_in_container
 
+DEBIAN_IMAGE = "mcr.microsoft.com/devcontainers/python:3.14-bookworm"
+ALPINE_IMAGE = "python:3.14-alpine"
 
-# @pytest.mark.skip(reason="not implemented yet")
+
 @pytest.mark.parametrize(
-    "test_command,excpected_result,image,repo,target,flags,docker_platform",
+    "test_command,expected_result,image,repo,target,flags,docker_platform",
     [
         (
             "upx --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "upx/upx",
             "upx",
             "",
@@ -20,7 +20,7 @@ from helpers import execute_current_python_in_container
         (
             "doctl version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "digitalocean/doctl",
             "doctl",
             "",
@@ -29,7 +29,7 @@ from helpers import execute_current_python_in_container
         (  # classic
             "argocd --help",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "argoproj/argo-cd",
             "argocd",
             "",
@@ -38,7 +38,7 @@ from helpers import execute_current_python_in_container
         (  # alpine
             "argocd --help",
             0,
-            "mcr.microsoft.com/devcontainers/base:alpine",
+            ALPINE_IMAGE,
             "argoproj/argo-cd",
             "argocd",
             "",
@@ -47,7 +47,7 @@ from helpers import execute_current_python_in_container
         (  # arm
             "argocd --help",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "argoproj/argo-cd",
             "argocd",
             "",
@@ -56,7 +56,7 @@ from helpers import execute_current_python_in_container
         (  # two binaries at same repo
             "which kubectx",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "ahmetb/kubectx",
             "kubectx",
             "",
@@ -65,7 +65,7 @@ from helpers import execute_current_python_in_container
         (  # two binaries at same repo
             "which kubens",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "ahmetb/kubectx",
             "kubens",
             "",
@@ -74,7 +74,7 @@ from helpers import execute_current_python_in_container
         (  # control group for arm
             "terrascan version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "tenable/terrascan",
             "terrascan",
             "",
@@ -83,7 +83,7 @@ from helpers import execute_current_python_in_container
         (  # arm
             "terrascan version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "tenable/terrascan",
             "terrascan",
             "",
@@ -92,7 +92,7 @@ from helpers import execute_current_python_in_container
         (
             "gh --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "cli/cli",
             "gh",
             "",
@@ -101,7 +101,7 @@ from helpers import execute_current_python_in_container
         (  # folder named btop in archive
             "btop --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "aristocratos/btop",
             "btop",
             "",
@@ -110,7 +110,7 @@ from helpers import execute_current_python_in_container
         (  # zip archive for linux
             "exa --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "ogham/exa",
             "exa",
             "",
@@ -119,7 +119,7 @@ from helpers import execute_current_python_in_container
         (  # .apk file
             "duf --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "muesli/duf",
             "duf",
             "",
@@ -128,7 +128,7 @@ from helpers import execute_current_python_in_container
         (  # .pem file
             "caddy version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "caddyserver/caddy",
             "caddy",
             "",
@@ -137,7 +137,7 @@ from helpers import execute_current_python_in_container
         (  # has positive "static"
             "cas --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "codenotary/cas",
             "cas",
             "",
@@ -146,16 +146,16 @@ from helpers import execute_current_python_in_container
         (  # release regex
             "bw --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "bitwarden/clients",
             "bw",
-            "--release-tag-regex 'cli\\-'",
+            r"--release-tag-regex 'cli\-'",
             "linux/amd64",
         ),
         (  # date based version
             "youtubeuploader -version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "porjo/youtubeuploader",
             "youtubeuploader",
             "",
@@ -164,7 +164,7 @@ from helpers import execute_current_python_in_container
         (  # gz (not tar)
             "chisel --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "jpillora/chisel",
             "chisel",
             "",
@@ -173,7 +173,7 @@ from helpers import execute_current_python_in_container
         (  # has negative "musl"
             "cyclonedx --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "CycloneDX/cyclonedx-cli",
             "cyclonedx",
             "",
@@ -182,7 +182,7 @@ from helpers import execute_current_python_in_container
         (
             "pwsh --version",
             1,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "PowerShell/PowerShell",
             "pwsh",
             "",
@@ -191,25 +191,25 @@ from helpers import execute_current_python_in_container
         (
             "type extractor",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "Azure/apiops",
             "extractor",
-            "--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
+            r"--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
             "linux/amd64",
         ),
         (
             "type extractor",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "Azure/apiops",
             "extractor",
-            "--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
+            r"--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
             "linux/arm64",
         ),
         (
             "trivy --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "aquasecurity/trivy",
             "trivy",
             "",
@@ -218,19 +218,22 @@ from helpers import execute_current_python_in_container
     ],
 )
 def test_gh_release_install(
-    test_command,
-    excpected_result: int,
+    test_command: str,
+    expected_result: int,
     image: str,
-    repo: List[str],
+    repo: str,
     target: str,
     flags: str,
     docker_platform: str,
 ) -> None:
-    full_test_command = f"sudo PYTHONPATH=$PYTHONPATH python3 -m nanolayer install gh-release {repo} {target} {flags} && {test_command}"
+    full_test_command = (
+        f"$(command -v sudo || true) PYTHONPATH=$PYTHONPATH "
+        f"python3 -m nanolayer install gh-release {repo} {target} {flags} "
+        f"&& {test_command}"
+    )
 
-    assert excpected_result == execute_current_python_in_container(
+    assert expected_result == execute_current_python_in_container(
         test_command=full_test_command,
         image=image,
         docker_platform=docker_platform,
-        nanolayer_version="v0.4.45",
     )

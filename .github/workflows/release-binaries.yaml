@@ -3,134 +3,138 @@ name: Release Binaries
 on:
   workflow_dispatch:
     inputs:
-
-      triple_target:
-        description: 'rust cargo triple target for pyoxidizer'
-        required: true
-        type: choice
-        options:
-        - "x86_64-unknown-linux-musl"
-        - "x86_64-unknown-linux-gnu"
-        - "aarch64-unknown-linux-gnu"
-
       binary_name:
-        description: 'output binary name'
+        description: 'Output binary name'
         required: false
         type: string
         default: "nanolayer"
-
-      runner:
-        description: 'runner name'
-        required: false
-        type: string
-        default: "ubuntu-latest"
-
 
   workflow_call:
     inputs:
-      triple_target:
-        description: 'rust cargo triple target for pyoxidizer'
-        required: true
-        type: string
-  
-  
       binary_name:
-        description: 'output binary name'
+        description: 'Output binary name'
         required: false
         type: string
         default: "nanolayer"
-        
-  
-      runner:
-        description: 'runner name'
-        required: false
-        type: string
-        default: "ubuntu-latest"
-        
+
 permissions:
   contents: write
-  discussions: write
-
 
 jobs:
-  release-publish:
-    env:
-      binary_name: nanolayer
-    runs-on: ${{ inputs.runner }}  # assume python3 exists
+  build:
+    name: Build (${{ matrix.triple_target }})
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.container }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple_target: "x86_64-unknown-linux-gnu"
+            runner: "ubuntu-24.04"
+            container: "python:3.14-slim-bookworm"
+          - triple_target: "x86_64-unknown-linux-musl"
+            runner: "ubuntu-24.04"
+            container: "python:3.14-alpine"
+          - triple_target: "aarch64-unknown-linux-gnu"
+            runner: "ubuntu-24.04-arm"
+            container: "python:3.14-slim-bookworm"
+          - triple_target: "aarch64-unknown-linux-musl"
+            runner: "ubuntu-24.04-arm"
+            container: "python:3.14-alpine"
 
     steps:
-      - name: install latest git
-        # IMPORTANT: installation of latest git is needed for old runners (ubuntu18.04) to have a .git folder after the usage of actions/checkout@v3
-        # https://github.com/actions/checkout/issues/335
-        run: |
-          sudo apt-get install -y software-properties-common \
-          && sudo apt-get update \
-          && sudo add-apt-repository -y ppa:git-core/ppa \
-          && sudo apt-get update \
-          && sudo apt-get install -y git
-
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
-          # IMPORTANT: a positive fetch-depth value is needed in order to ensure a .git folder under old ubuntu18.04 runners. 
-          # A valid .git folder is required for setuptools-scm to resolve python package versions
           fetch-depth: 0
 
-      - name: Setup python
-        # IMPORTANT: the ambigiuse setup_python action does not provide support for ARM runners
-        # A valid .git folder is required for setuptools-scm to resolve python package versions
+      - name: Install system build tools
         run: |
-          git status
-          
-          sudo apt-get update -y
-          sudo apt-get install -y git 
-          sudo apt-get install -y python3-packaging
-          sudo apt-get install -y python3-dev python3-venv python3-pip
+          if command -v apk >/dev/null 2>&1; then
+            apk add --no-cache git binutils build-base
+          else
+            apt-get update
+            apt-get install -y --no-install-recommends git binutils
+          fi
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Build package
+      - name: Install Python dependencies
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install --upgrade build setuptools wheel setuptools-scm packaging
-          
-          export SETUPTOOLS_SCM_DEBUG=1
-          python3 ./setup.py bdist_wheel
-  
-      - name: Build Binary using Pyoxidizer
-        id: run_pyoxidizer
-  
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Build and smoke-test binary
+        env:
+          BINARY_NAME: ${{ inputs.binary_name || 'nanolayer' }}
+          TRIPLE_TARGET: ${{ matrix.triple_target }}
         run: |
-          sudo apt-get install -y build-essential musl musl-dev musl-tools 
-          sudo ld-musl-config
-          
-          # NOTE: keep version at 0.23.0: https://github.com/indygreg/PyOxidizer/issues/673
-          python3 -m pip install pyoxidizer==0.23.0
-  
-          oxidizer_location=$GITHUB_WORKSPACE
-          wheel_location=./dist/$(ls dist | grep .whl)
-          target_triple=${{ inputs.triple_target }}
-          binary_name=${{ inputs.binary_name }} 
-          run_command="from nanolayer.__main__ import main; main()"
-          python_version="3.10"
-  
-          pyoxidizer build exe \
-            --path $oxidizer_location \
-            --release \
-            --var wheel_location $wheel_location \
-            --var run_command "$run_command" \
-            --var python_version $python_version \
-            --var app_name $binary_name \
-            --target-triple $target_triple 
-  
-          pyoxidizer analyze "$oxidizer_location/build/$target_triple/release/exe/$binary_name"
-          
-          strip $oxidizer_location/build/$target_triple/release/exe/$binary_name
-          
-          ( cd $oxidizer_location/build/$target_triple/release/exe && tar -zcvf $GITHUB_WORKSPACE/build/$binary_name-$target_triple.tgz "$binary_name" )
-  
-          echo "binary_location=$GITHUB_WORKSPACE/build/$binary_name-$target_triple.tgz" >> "$GITHUB_OUTPUT"
-  
-      - name: Create GH Release
-        uses: softprops/action-gh-release@v0.1.15
+          rm -rf dist build
+          python -m build --wheel
+          pip install --no-deps dist/*.whl
+          pyinstaller \
+            --onefile \
+            --name "$BINARY_NAME" \
+            --collect-all nanolayer \
+            --copy-metadata nanolayer \
+            --clean \
+            nanolayer/__main__.py
+
+          "./dist/$BINARY_NAME" --version
+          tar -zcvf "dist/${BINARY_NAME}-${TRIPLE_TARGET}.tgz" -C dist "$BINARY_NAME"
+
+      - name: Upload binary archive
+        uses: actions/upload-artifact@v4
         with:
-            files: |
-              ${{ steps.run_pyoxidizer.outputs.binary_location }}
-  
+          name: binary-${{ matrix.triple_target }}
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  smoke-test:
+    name: Smoke-test x86_64-gnu binary
+    needs: [build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      - name: Download x86_64-gnu archive
+        uses: actions/download-artifact@v4
+        with:
+          name: binary-x86_64-unknown-linux-gnu
+          path: dist
+
+      - name: Extract and smoke-test binary
+        env:
+          BINARY_NAME: ${{ inputs.binary_name || 'nanolayer' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tar -xzvf "dist/${BINARY_NAME}-x86_64-unknown-linux-gnu.tgz" -C dist
+          chmod +x "dist/${BINARY_NAME}"
+          NANOLAYER_BINARY="${{ github.workspace }}/dist/${BINARY_NAME}" \
+            python -m pytest -m binary -s -v tests/test_binary_smoke.py
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build, smoke-test]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all binary archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+
+      - name: Create GH Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*.tgz
