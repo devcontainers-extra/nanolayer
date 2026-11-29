@@ -1,5 +1,5 @@
 import pytest
-from helpers import execute_current_python_in_container, get_container_repo_dir
+from helpers import execute_current_python_in_container, get_container_pythonpath
 
 
 @pytest.mark.parametrize(
@@ -48,10 +48,10 @@ def test_aptitude_install(
     docker_platform: str,
 ) -> None:
     ppas_cmd = f" --ppas {ppas} " if ppas else ""
-    container_repo_dir = get_container_repo_dir()
+    pythonpath = get_container_pythonpath()
     full_test_command = (
         f"if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi && "
-        f"$SUDO env PYTHONPATH={container_repo_dir} python3 -m nanolayer install aptitude "
+        f"$SUDO env PYTHONPATH={pythonpath} python3 -m nanolayer install aptitude "
         f"{packages} {ppas_cmd} && {test_command}"
     )
 

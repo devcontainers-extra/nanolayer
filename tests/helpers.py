@@ -15,6 +15,19 @@ import invoke
 from nanolayer.utils.invoker_patch import apply_invoke_bytes_to_read_patch
 apply_invoke_bytes_to_read_patch()
 
+def get_container_pythonpath() -> str:
+    container_repo_dir = get_container_repo_dir()
+    mount_prefix = f"/mnt/{platform.node()}"
+    paths = [container_repo_dir]
+
+    for site_dir in site.getsitepackages() + [site.getusersitepackages()]:
+        if site_dir and os.path.isdir(site_dir):
+            mapped = os.path.join(mount_prefix, site_dir.lstrip("/"))
+            if mapped not in paths:
+                paths.append(mapped)
+
+    return ":".join(paths)
+
 def get_container_repo_dir() -> str:
     repo = git.Repo(".", search_parent_directories=True)
     if repo.working_tree_dir is None:

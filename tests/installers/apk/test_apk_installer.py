@@ -1,5 +1,5 @@
 import pytest
-from helpers import execute_current_python_in_container, get_container_repo_dir
+from helpers import execute_current_python_in_container, get_container_pythonpath
 
 
 @pytest.mark.parametrize(
@@ -35,9 +35,9 @@ def test_apk_install(
     expected_result: int,
     docker_platform: str,
 ) -> None:
-    container_repo_dir = get_container_repo_dir()
+    pythonpath = get_container_pythonpath()
     full_test_command = (
-        f"PYTHONPATH={container_repo_dir} python3 -m nanolayer install apk {packages} "
+        f"PYTHONPATH={pythonpath} python3 -m nanolayer install apk {packages} "
         f"&& {test_command}"
     )
 
