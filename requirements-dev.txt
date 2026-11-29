@@ -9,3 +9,5 @@ wheel>=0.43.0,<1.0.0
 setuptools-scm>=8.0.0,<10.0.0
 packaging>=24.0.0,<27.0.0
 pyinstaller>=6.22.0,<7.0.0
+twine>=6.0.0,<8.0.0
+pypiserver>=2.4.0,<3.0.0
