@@ -41,7 +41,7 @@ jobs:
           - subtest_dir: "tests/installers/apk"
           - subtest_dir: "tests/installers/aptitude"
           - subtest_dir: "tests/installers/gh_release"
-          - subtest_dir: "tests/installers/utils"
+          - subtest_dir: "tests/utils"
 
     runs-on: ubuntu-latest
 
