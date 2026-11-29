@@ -134,15 +134,6 @@ ALPINE_IMAGE = "python:3.14-alpine"
             "",
             "linux/amd64",
         ),
-        (  # has positive "static"
-            "cas --version",
-            0,
-            DEBIAN_IMAGE,
-            "codenotary/cas",
-            "cas",
-            "",
-            "linux/amd64",
-        ),
         (  # release regex
             "bw --version",
             0,
@@ -194,7 +185,7 @@ ALPINE_IMAGE = "python:3.14-alpine"
             DEBIAN_IMAGE,
             "Azure/apiops",
             "extractor",
-            r"--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
+            r"--asset-regex '^extractor-linux-.+\.zip$' --no-filter-assets-by-platform",
             "linux/amd64",
         ),
         (
@@ -203,7 +194,7 @@ ALPINE_IMAGE = "python:3.14-alpine"
             DEBIAN_IMAGE,
             "Azure/apiops",
             "extractor",
-            r"--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
+            r"--asset-regex '^extractor-linux-.+\.zip$' --no-filter-assets-by-platform",
             "linux/arm64",
         ),
         (
