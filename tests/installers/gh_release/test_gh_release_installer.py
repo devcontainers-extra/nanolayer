@@ -172,7 +172,7 @@ ALPINE_IMAGE = "python:3.14-alpine"
         ),
         (
             "pwsh --version",
-            1,
+            0,
             DEBIAN_IMAGE,
             "PowerShell/PowerShell",
             "pwsh",

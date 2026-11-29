@@ -315,6 +315,14 @@ class AssetResolver:
                 )
             )
 
+        positive_filters.append(
+            cls.FindAllRegexFilter(
+                name="prefer self-contained over fxdependent",
+                regex=r"(?i)(fxdependent)",
+                negative=True,
+            )
+        )
+        
         for positive_filter in positive_filters:
             filtered_assets = [
                 asset for asset in assets if positive_filter(asset)
