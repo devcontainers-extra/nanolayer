@@ -1,12 +1,16 @@
 import json
 import logging
 import re
-import urllib
-from typing import Any, Dict, List, Optional
-import distutils.spawn
+import shutil
+from typing import Optional
 
 import invoke
+from nanolayer.utils.invoker_patch import apply_invoke_bytes_to_read_patch
+apply_invoke_bytes_to_read_patch()
+
 from natsort import natsorted
+
+from nanolayer.utils.github import github_urlopen
 
 logger = logging.getLogger(__name__)
 
@@ -18,22 +22,21 @@ class ReleaseResolver:
     GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z\-\_|.]+)\\?$"
 
     @classmethod
-    def _filter_tags_by_regex(cls, tags: List[str], regex: str) -> List[str]:
-        return list(
-            filter(
-                lambda match: re.match(regex, match) is not None,
-                tags,
-            )
-        )
+    def _filter_tags_by_regex(cls, tags: list[str], regex: str) -> list[str]:
+        return [tag for tag in tags if re.match(regex, tag) is not None]
 
     @classmethod
     def get_version_tags(
         cls, repo: str, release_tag_regex: Optional[str] = None
-    ) -> List[str]:
+    ) -> list[str]:
+        apply_invoke_bytes_to_read_patch()
         response = invoke.run(
-            f"git ls-remote --tags https://github.com/{repo}", pty=True, hide=True
+            f"GIT_TERMINAL_PROMPT=0 git ls-remote --tags https://github.com/{repo}",
+            pty=True,
+            hide=True,
+            warn=True,
         )
-        if response.ok:
+        if response and response.ok:
             matches = [
                 re.findall(cls.GIT_VERSION_TAG_REGEX, line.strip())
                 for line in response.stdout.split("\n")
@@ -51,15 +54,21 @@ class ReleaseResolver:
     @classmethod
     def valid_version(cls, value: str) -> bool:
         normalized_value = value.lstrip("v")
-        return normalized_value[0].isalpha() or normalized_value[0].isdigit()
+        return bool(normalized_value) and (
+            normalized_value[0].isalpha() or normalized_value[0].isdigit()
+        )
 
+    @staticmethod
+    def _version_sort_key(version: str) -> str:
+        return version.removeprefix("v").removeprefix("V")
+    
     @classmethod
     def get_latest_git_version_tag(
         cls, repo: str, release_tag_regex: Optional[str] = None
     ) -> str:
         all_version_tags = cls.get_version_tags(repo, release_tag_regex)
 
-        valid_versions = list(filter(cls.valid_version, all_version_tags))
+        valid_versions = [v for v in all_version_tags if cls.valid_version(v)]
 
         if len(valid_versions) != len(all_version_tags):
             logger.warning(
@@ -67,24 +76,33 @@ class ReleaseResolver:
                 str(set(all_version_tags) - set(valid_versions)),
             )
 
-        return natsorted(valid_versions)[-1]
+        if not valid_versions:
+            raise cls.ReleaseResolverError(
+                f"No valid git version tags found for repo: {repo}"
+            )
 
+        return str(natsorted(valid_versions, key=cls._version_sort_key)[-1])
+    
     @classmethod
     def get_latest_release_tag(
         cls, repo: str, release_tag_regex: Optional[str] = None
     ) -> str:
-        response = urllib.request.urlopen(
+        with github_urlopen(
             f"https://api.github.com/repos/{repo}/releases"
-        )  # nosec
-        release_dicts = json.loads(response.read())
+        ) as response:
+            release_dicts = json.loads(response.read())
         release_tags = [release_dict["tag_name"] for release_dict in release_dicts]
         if release_tag_regex is not None:
             release_tags = cls._filter_tags_by_regex(release_tags, release_tag_regex)
-        return natsorted(release_tags)[-1]
+        if not release_tags:
+            raise cls.ReleaseResolverError(
+                f"No release tags found for repo: {repo}"
+            )
+        return str(natsorted(release_tags, key=cls._version_sort_key)[-1])
 
     @classmethod
     def _git_exists(cls) -> bool:
-        return distutils.spawn.find_executable("git") is not None
+        return shutil.which("git") is not None
 
     @classmethod
     def resolve(
@@ -97,19 +115,14 @@ class ReleaseResolver:
         if asked_version == "latest":
             if use_github_api or not cls._git_exists():
                 return cls.get_latest_release_tag(repo, release_tag_regex)
-            else:
-                return cls.get_latest_git_version_tag(repo, release_tag_regex)
+            return cls.get_latest_git_version_tag(repo, release_tag_regex)
 
-        else:
-            versions = cls.get_version_tags(repo, release_tag_regex)
-            if asked_version in versions:
-                tag = asked_version
+        versions = cls.get_version_tags(repo, release_tag_regex)
+        if asked_version in versions:
+            return asked_version
+        if f"v{asked_version}" in versions:
+            return f"v{asked_version}"
 
-            elif f"v{asked_version}" in versions:
-                tag = f"v{asked_version}"
-
-            else:
-                raise cls.ReleaseResolverError(
-                    f"Could not find a release for asked version: {asked_version}"
-                )
-        return tag
+        raise cls.ReleaseResolverError(
+            f"Could not find a release for asked version: {asked_version}"
+        )

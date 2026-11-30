@@ -1,14 +1,14 @@
 import json
 import logging
 import re
-import urllib
 from copy import deepcopy
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 from urllib.error import HTTPError
 
-from pydantic import BaseModel, Extra
+from pydantic import BaseModel, ConfigDict
 
+from nanolayer.utils.github import github_urlopen
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
 logger = logging.getLogger(__name__)
@@ -22,8 +22,8 @@ class AssetResolver:
         LinuxInformationDesk.Architecture.ARMHF: r"([Aa][Rr][Mm]hf)",
         LinuxInformationDesk.Architecture.I386: r"(i386|\-386|_386)",
         LinuxInformationDesk.Architecture.I686: r"(i686|\-686|_686)",
-        LinuxInformationDesk.Architecture.ARM32: r"([Aa]rm32|ARM32)",
-        LinuxInformationDesk.Architecture.ARM64: r"([Aa]rm64|ARM64)",
+        LinuxInformationDesk.Architecture.ARM32: r"([Aa]rm32|ARM32|[Aa]rmel|ARMEL|[Ee]abi(hf)?|EABI(HF)?)",
+        LinuxInformationDesk.Architecture.ARM64: r"([Aa]rm64|ARM64|[Aa]arch64|AARCH64)",
         LinuxInformationDesk.Architecture.S390: r"(s390x|s390)",
         LinuxInformationDesk.Architecture.PPC64: r"(\-ppc|ppc64|PPC64|_ppc)",
         LinuxInformationDesk.Architecture.x86_64: r"([Aa]md64|\-x64|x64|x86[_-]64)",
@@ -78,8 +78,7 @@ class AssetResolver:
         pass
 
     class ReleaseAsset(BaseModel):
-        class Config:
-            extra = Extra.ignore
+        model_config = ConfigDict(extra="ignore")
 
         name: str
         browser_download_url: str
@@ -123,32 +122,34 @@ class AssetResolver:
             return result
 
     @classmethod
-    def _get_release_dict(cls, repo: str, tag: str) -> Dict[str, Any]:
+    def _get_release_dict(cls, repo: str, tag: str) -> dict[str, Any]:
         try:
-            response = urllib.request.urlopen(
+            with github_urlopen(
                 f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
-            )  # nosec
+            ) as response:
+                return json.loads(response.read())
         except HTTPError as e:
             if e.code == 404:
                 raise cls.NoReleaseError(
                     f"no release exists for repo:{repo} and tag: {tag}"
                 ) from e
-            raise e
-        return json.loads(response.read())
+            raise
 
     @classmethod
     def _get_release_assets(
         cls, repo: str, release_version: str
-    ) -> List["AssetResolver.ReleaseAsset"]:
+    ) -> list["AssetResolver.ReleaseAsset"]:
         release_dict = cls._get_release_dict(repo=repo, tag=release_version)
-        return [cls.ReleaseAsset.parse_obj(asset) for asset in release_dict["assets"]]
+        return [
+            cls.ReleaseAsset.model_validate(asset) for asset in release_dict["assets"]
+        ]
 
     @classmethod
     def resolve(
         cls,
         repo: str,
         release_version: str,
-        binary_names: List[str],
+        binary_names: list[str],
         asset_regex: Optional[str] = None,
         filter_assets_by_architecture: bool = True,
         filter_assets_by_platform: bool = True,
@@ -177,16 +178,15 @@ class AssetResolver:
                 )
 
             logger.warning(
-                "asset regex: %s has filtered assets down to %s candidates: %s. Proceding to builtin filters",
+                "asset regex: %s has filtered assets down to %s candidates: %s. Proceeding to builtin filters",
                 asset_regex,
                 len(assets),
                 str([asset.name for asset in assets]),
             )
 
         if filter_assets_by_architecture:
-            # add all non-valid architecture as a negative filters
             bad_architecture_regexes = deepcopy(cls.ARCH_REGEX_MAP)
-            bad_architecture_regexes.pop(arch)
+            bad_architecture_regexes.pop(arch, None)
             negative_architecture_filters = [
                 cls.FindAllRegexFilter(name=name.value, regex=regex, negative=True)
                 for name, regex in bad_architecture_regexes.items()
@@ -195,7 +195,6 @@ class AssetResolver:
             negative_architecture_filters = []
 
         if filter_assets_by_misc:
-            # add misc files like checksums and packages as negative filters
             negative_misc_filters = [
                 cls.FindAllRegexFilter(name=name, regex=regex, negative=True)
                 for name, regex in cls.MISC_REGEX_MAP.items()
@@ -204,9 +203,8 @@ class AssetResolver:
             negative_misc_filters = []
 
         if filter_assets_by_platform:
-            # add all non-valid platforms as a negative filters
             bad_platform_regexes = deepcopy(cls.PLATFORM_REGEX_MAP)
-            bad_platform_regexes.pop(cls.PlatformType.LINUX)
+            bad_platform_regexes.pop(cls.PlatformType.LINUX, None)
             negative_platform_filters = [
                 cls.FindAllRegexFilter(name=name.value, regex=regex, negative=True)
                 for name, regex in bad_platform_regexes.items()
@@ -215,112 +213,121 @@ class AssetResolver:
             negative_platform_filters = []
 
         if filter_assets_by_bitness:
-            # add all non-current bitness as a negative filters
             bad_bitness_regexes = deepcopy(cls.BITNESS_REGEX_MAP)
-            bad_bitness_regexes.pop(LinuxInformationDesk.get_bitness())
+            bad_bitness_regexes.pop(LinuxInformationDesk.get_bitness(), None)
             negative_bitness_filters = [
                 cls.FindAllRegexFilter(name=name.value, regex=regex, negative=True)
                 for name, regex in bad_bitness_regexes.items()
             ]
         else:
-            bad_bitness_regexes = []
+            negative_bitness_filters = []
 
-        # One filter to rule them all
-        assets = filter(
-            lambda asset: all(
-                f(asset)
-                for f in (
-                    negative_architecture_filters
-                    + negative_misc_filters
-                    + negative_platform_filters
-                    + negative_bitness_filters
-                )
-            ),
-            assets,
+        all_negative_filters = (
+            negative_architecture_filters
+            + negative_misc_filters
+            + negative_platform_filters
+            + negative_bitness_filters
         )
-
-        # actually run the filters...
-        assets = list(assets)
+        assets = [
+            asset for asset in assets if all(f(asset) for f in all_negative_filters)
+        ]
 
         if len(assets) == 1:
             return assets[0]
-
-        elif len(assets) == 0:
+        if len(assets) == 0:
             raise cls.AssetResolverError("No matches found")
 
-        # positive filters are being run one by one, because we want to discard those
-        # who filter out all of the remaining.
-
+        # Positive filters are run one by one so we can discard any that filter out all remaining assets.
         positive_filters = [
             cls.FindAllRegexFilter(
-                name=f"contains binary name: {binary_name} ",
+                name=f"contains binary name: {binary_name}",
                 regex=f".*{binary_name}.*",
                 negative=False,
             )
             for binary_name in binary_names
-        ] + [
-            cls.FindAllRegexFilter(
-                name=arch.value, regex=cls.ARCH_REGEX_MAP[arch], negative=False
-            ),
+        ]
+
+        if arch in cls.ARCH_REGEX_MAP:
+            positive_filters.append(
+                cls.FindAllRegexFilter(
+                    name=arch.value, regex=cls.ARCH_REGEX_MAP[arch], negative=False
+                )
+            )
+
+        positive_filters.append(
             cls.FindAllRegexFilter(
                 name=cls.PlatformType.LINUX.value,
                 regex=cls.PLATFORM_REGEX_MAP[cls.PlatformType.LINUX],
                 negative=False,
-            ),
+            )
+        )
+
+        release_id = LinuxInformationDesk.get_release_id()
+        release_id_like = LinuxInformationDesk.get_release_id(id_like=True)
+
+        if release_id is not None:
+            positive_filters.append(
+                cls.FindAllRegexFilter(
+                    name="prefer own distro",
+                    regex=cls.DISTRO_REGEX_MAP[release_id],
+                    negative=False,
+                )
+            )
+
+        positive_filters.append(
             cls.FindAllRegexFilter(
-                name="prefer own distro",  # prefer own exact distro
-                regex=cls.DISTRO_REGEX_MAP[LinuxInformationDesk.get_release_id()],
-                negative=False,
-            ),
-            cls.FindAllRegexFilter(
-                name="prefer static",  # less dynamic linking, more portability
+                name="prefer static",
                 regex=".*static.*",
                 negative=False,
-            ),
-            cls.FindAllRegexFilter(
-                name="prefer own distro-like",  # prefer own distro like
-                regex=cls.DISTRO_REGEX_MAP[
-                    LinuxInformationDesk.get_release_id(id_like=True)
-                ],
-                negative=False,
-            ),
-        ]
+            )
+        )
+
+        if release_id_like is not None:
+            positive_filters.append(
+                cls.FindAllRegexFilter(
+                    name="prefer own distro-like",
+                    regex=cls.DISTRO_REGEX_MAP[release_id_like],
+                    negative=False,
+                )
+            )
 
         # if arm64 - accept also simple "arm/ARM" mentions
         if arch == LinuxInformationDesk.Architecture.ARM64:
-            positive_filters += [
+            positive_filters.append(
                 cls.FindAllRegexFilter(
-                    name="prefer own distro-like",  # prefer own distro like
+                    name="prefer arm64 shorthand",
                     regex=r"\-ARM\-?|\-arm\-",
                     negative=False,
                 )
-            ]
+            )
 
         bad_distros_regexes = {
             key: val
             for key, val in cls.DISTRO_REGEX_MAP.items()
-            if key
-            not in (
-                LinuxInformationDesk.get_release_id(),
-                LinuxInformationDesk.get_release_id(id_like=True),
-            )
+            if key not in (release_id, release_id_like)
         }
         for bad_distro_id, bad_distro_regex in bad_distros_regexes.items():
             positive_filters.append(
                 cls.FindAllRegexFilter(
-                    name=f"prefer non {bad_distro_id}",  # prefer own distro like
+                    name=f"prefer non {bad_distro_id}",
                     regex=bad_distro_regex,
                     negative=True,
                 )
             )
 
+        positive_filters.append(
+            cls.FindAllRegexFilter(
+                name="prefer self-contained over fxdependent",
+                regex=r"(?i)(fxdependent)",
+                negative=True,
+            )
+        )
+        
         for positive_filter in positive_filters:
-            filtered_assets = list(filter(positive_filter, assets))
-
-            if len(filtered_assets) == 0:
-                # filter is too aggressive. ignoring it
-                continue
-            else:
+            filtered_assets = [
+                asset for asset in assets if positive_filter(asset)
+            ]
+            if filtered_assets:
                 assets = filtered_assets
 
         if len(assets) > 1:

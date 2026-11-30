@@ -1,5 +1,4 @@
 import stat
-from typing import List
 
 from nanolayer.installers.gh_release.utils.archive import Archive
 
@@ -33,23 +32,23 @@ class BinaryResolver:
         pass
 
     @classmethod
-    def resolve(cls, archive_path: str, binary_names: List[str]) -> List[str]:
-        binary_members = []
+    def resolve(cls, archive_path: str, binary_names: list[str]) -> list[str]:
+        binary_members: list[str] = []
         with Archive(archive_path) as archive_file:
-            # resolve target member name
-            if len(archive_file.get_file_members()) == 1:
+            file_members = archive_file.get_file_members()
+            if len(file_members) == 1:
                 if len(binary_names) > 1:
                     raise cls.BinaryResolverError(
-                        f"multiple binary names given, but only one member in archive: {archive_file.get_file_members()[0]}"
+                        f"multiple binary names given, but only one member in archive: {file_members[0]}"
                     )
 
-                # In case of a single member, use it no matter how its named
-                binary_members.append(archive_file.get_file_members()[0])
+                # In case of a single member, use it no matter how it's named
+                binary_members.append(file_members[0])
             else:
                 for binary_name in binary_names:
                     target_member_names = archive_file.names_by_filename(binary_name)
                     if len(target_member_names) > 1:
-                        # try narrow it down to single binary using filters
+                        # Try narrowing it down to a single binary using filters
                         filtered_target_member_names = list(
                             filter(
                                 cls.IsExecutableFilter(archive_file),
@@ -61,6 +60,8 @@ class BinaryResolver:
                             raise cls.BinaryResolverError(
                                 f"multiple binary matches were found in archive: {target_member_names}"
                             )
+                        target_member_names = filtered_target_member_names
+
                     if len(target_member_names) == 0:
                         raise cls.BinaryResolverError(
                             f"no binary named {binary_name} found in archive"

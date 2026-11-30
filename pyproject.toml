@@ -1,0 +1,9 @@
+[build-system]
+requires = ["setuptools", "wheel", "setuptools-scm", "packaging"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+markers = [
+    "binary: builds and smoke-tests the standalone PyInstaller binary in a bare container",
+    "packaging: builds, validates, and installs the package via an ephemeral local pypiserver",
+]

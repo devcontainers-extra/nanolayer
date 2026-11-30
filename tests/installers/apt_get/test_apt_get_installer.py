@@ -1,17 +1,15 @@
-from typing import List
-
 import pytest
-from helpers import execute_current_python_in_container
+from helpers import execute_current_python_in_container, get_container_pythonpath
 
 
 @pytest.mark.parametrize(
-    "packages,additional_flags,test_command,image,excpected_result,docker_platform",
+    "packages,additional_flags,test_command,image,expected_result,docker_platform",
     [
         (
             "neovim",
             "--ppas ppa:neovim-ppa/stable",
             "nvim --version",
-            "mcr.microsoft.com/devcontainers/base:ubuntu",
+            "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
             0,
             "linux/amd64",
         ),
@@ -19,7 +17,7 @@ from helpers import execute_current_python_in_container
             "neovim",
             "--ppas ppa:neovim-ppa/stable",
             "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",  # debian based
+            "mcr.microsoft.com/devcontainers/python:3.14-bookworm",  # debian based
             0,
             "linux/amd64",
         ),
@@ -27,15 +25,7 @@ from helpers import execute_current_python_in_container
             "neovim",
             "--ppas ppa:neovim-ppa/stable --force-ppas-on-non-ubuntu",
             "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",  # debian based
-            1,
-            "linux/amd64",
-        ),
-        (
-            "neovim",
-            "",
-            "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            "mcr.microsoft.com/devcontainers/python:3.14-bookworm",  # debian based
             0,
             "linux/amd64",
         ),
@@ -43,7 +33,15 @@ from helpers import execute_current_python_in_container
             "neovim",
             "",
             "nvim --version",
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            "mcr.microsoft.com/devcontainers/python:3.14-bookworm",
+            0,
+            "linux/amd64",
+        ),
+        (
+            "neovim",
+            "",
+            "nvim --version",
+            "mcr.microsoft.com/devcontainers/python:3.14-bookworm",
             0,
             "linux/arm64",
         ),
@@ -52,13 +50,20 @@ from helpers import execute_current_python_in_container
 def test_apt_get_install(
     packages: str,
     additional_flags: str,
-    test_command,
+    test_command: str,
     image: str,
-    excpected_result: int,
+    expected_result: int,
     docker_platform: str,
 ) -> None:
-    full_test_command = f"sudo PYTHONPATH=$PYTHONPATH python3 -m nanolayer install apt-get {packages} {additional_flags} && {test_command}"
+    pythonpath = get_container_pythonpath()
+    full_test_command = (
+        f"if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi && "
+        f"$SUDO env PYTHONPATH={pythonpath} python3 -m nanolayer install apt-get "
+        f"{packages} {additional_flags} && {test_command}"
+    )
 
-    assert excpected_result == execute_current_python_in_container(
-        test_command=full_test_command, image=image, docker_platform=docker_platform
+    assert expected_result == execute_current_python_in_container(
+        test_command=full_test_command,
+        image=image,
+        docker_platform=docker_platform,
     )

@@ -1,4 +1,5 @@
 import os
+import sys
 
 import typer
 
@@ -10,9 +11,8 @@ from nanolayer.utils.version import (
     resolve_own_release_version,
 )
 
-if "__file__" not in globals():
-    # typer exception handling using __file__ which is
-    # not available when running in pyoxidizer binary mode
+if getattr(sys, "frozen", False) or "__file__" not in globals():
+    # Use standard tracebacks in frozen PyInstaller binaries
     os.environ["_TYPER_STANDARD_TRACEBACK"] = "1"
 
 app = typer.Typer(pretty_exceptions_show_locals=False, pretty_exceptions_short=False)
@@ -34,16 +34,14 @@ def release_version_callback(value: bool) -> None:
 @app.callback()
 def version(
     version: bool = typer.Option(
-        None, "--version", callback=version_callback, is_eager=True
+        False, "--version", callback=version_callback, is_eager=True
     ),
     release_version: bool = typer.Option(
-        None, "--release-version", callback=release_version_callback, is_eager=True
+        False, "--release-version", callback=release_version_callback, is_eager=True
     ),
-):
+) -> None:
     if NanolayerSettings().enable_analytics:
         setup_analytics()
-
-    return
 
 
 def main() -> None:

@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 
 
 class OCIRegistry:
@@ -34,13 +34,13 @@ class OCIRegistry:
         scope: str
 
     class ParsedOCIRef(BaseModel):
-        _id: str
         version: str
         owner: str
         namespace: str
         registry: str
         resource: str
         path: str
+        _id: str = PrivateAttr(default="")
 
     WWW_AUTHENTICATE_REGEX = r'.*[Ww]ww-[Aa]uthenticate:\sBearer\srealm="([\w:/\.]+)",service="([\w:/\.]+)",scope="([\w:/\-,]+)".*'
 
@@ -70,8 +70,7 @@ class OCIRegistry:
         namespace = "/".join(split_on_slash[1:-1])
         path = f"{namespace}/{_id}"
 
-        return OCIRegistry.ParsedOCIRef(
-            _id=_id,
+        parsed = OCIRegistry.ParsedOCIRef(
             version=version,
             owner=owner,
             namespace=namespace,
@@ -79,6 +78,8 @@ class OCIRegistry:
             resource=resource,
             path=path,
         )
+        parsed._id = _id
+        return parsed
 
     @staticmethod
     def _parse_www_authenticate(

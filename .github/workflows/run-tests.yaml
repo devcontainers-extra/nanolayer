@@ -10,72 +10,118 @@ on:
 jobs:
   changes:
     runs-on: ubuntu-latest
-    # # Required permissions
-    # permissions:
-    #   pull-requests: read
-    # # Set job outputs to values from filter step
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       relevant_files: ${{ steps.filter.outputs.relevant_files }}
     steps:
-    - uses: actions/checkout@v3
-    - uses: dorny/paths-filter@v2
-      id: filter
-      with:
-        filters: |
-          relevant_files:
-            - 'nanolayer/**'
-            - 'tests/**'
-            - '.github/workflows/run-tests.yaml'
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            relevant_files:
+              - 'nanolayer/**'
+              - 'tests/**'
+              - '.github/workflows/run-tests.yaml'
+              - 'pyproject.toml'
+              - 'requirements*.txt'
 
   run-tests:
-    needs: [changes]  
-    if: ${{ (needs.changes.outputs.relevant_files == 'true') || (github.event_name	== 'workflow_dispatch') }}
+    needs: [changes]
+    if: ${{ needs.changes.outputs.relevant_files == 'true' || github.event_name == 'workflow_dispatch' }}
 
     strategy:
       fail-fast: false
       matrix:
         config:
-          - {
-            subtest_dir: "tests/installers/apt"
-          }
-          - {
-            subtest_dir: "tests/installers/apt_get"
-          }
-          - {
-            subtest_dir: "tests/installers/aptitude"
-          }
-          - {
-            subtest_dir: "tests/installers/gh_release"
-          }
-
+          - subtest_dir: "tests/installers/apt"
+          - subtest_dir: "tests/installers/apt_get"
+          - subtest_dir: "tests/installers/apk"
+          - subtest_dir: "tests/installers/aptitude"
+          - subtest_dir: "tests/installers/gh_release"
+          - subtest_dir: "tests/utils"
 
     runs-on: ubuntu-latest
-    
+
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: "Install latest devcontainer CLI"
         run: npm install -g @devcontainers/cli
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
-    
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v2
+        uses: docker/setup-buildx-action@v4
 
-      - name: "yest docker platform"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: "Test docker platform"
         run: |
           DOCKER_DEFAULT_PLATFORM=linux/arm64 docker run -t ubuntu uname -a
 
-      - name: "Set up Python 3.8"
-        uses: actions/setup-python@v4
+      - name: "Set up Python 3.14"
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.8"
+          python-version: "3.14"
+
       - name: "Install python dependencies"
         run: |
-          python -m pip install --upgrade pip 
-          python -m pip install --upgrade build setuptools wheel  setuptools-scm
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade build setuptools wheel setuptools-scm
           pip install -r requirements.txt -r requirements-dev.txt
+
       - name: "Test with pytest"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python -m pytest -s -v ${{ matrix.config.subtest_dir }}
+
+  binary-smoke-test:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.relevant_files == 'true' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Build binary in Bookworm container
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/src" \
+            -w /src \
+            python:3.14-slim-bookworm \
+            sh -euxc '
+              apt-get update && apt-get install -y --no-install-recommends git binutils
+              git config --global --add safe.directory /src
+              python -m pip install --upgrade pip build
+              pip install -r requirements.txt -r requirements-dev.txt
+              rm -rf dist build
+              python -m build --wheel
+              pip install --no-deps dist/*.whl
+              pyinstaller \
+                --onefile \
+                --name nanolayer \
+                --collect-all nanolayer \
+                --copy-metadata nanolayer \
+                --clean \
+                nanolayer/__main__.py
+            '
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      - name: Smoke-test binary in bare container
+        env:
+          NANOLAYER_BINARY: ${{ github.workspace }}/dist/nanolayer
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m binary -s -v tests/test_binary_smoke.py
