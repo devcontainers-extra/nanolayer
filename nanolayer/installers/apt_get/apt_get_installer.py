@@ -42,13 +42,21 @@ class AptGetInstaller:
         packages: List[str],
         ppas: Optional[List[str]] = None,
         force_ppas_on_non_ubuntu: bool = False,
+        clean_ppas: bool = True,
+        clean_cache: bool = True,
+        preserve_apt_list: bool = True,
     ) -> None:
         assert (
             cls.is_debian_like()
         ), "apt-get should be used on debian-like linux distribution (debian, ubuntu, raspian  etc)"
 
         package_args = shlex.join([package.strip() for package in packages])
-        with apt_install_session("apt-get clean") as session:
+        with apt_install_session(
+            "apt-get clean",
+            clean_ppas=clean_ppas,
+            clean_cache=clean_cache,
+            preserve_apt_list=preserve_apt_list,
+        ) as session:
             Invoker.invoke("apt-get update -y")
             if ppas:
                 session.add_ppas(

@@ -15,8 +15,18 @@ PPA_SUPPORT_PACKAGES_DEBIAN: tuple[str, ...] = ("python3-launchpadlib",)
 
 
 class AptInstallSession:
-    def __init__(self, clean_command: str) -> None:
+    def __init__(
+        self,
+        clean_command: str,
+        *,
+        clean_ppas: bool = True,
+        clean_cache: bool = True,
+        preserve_apt_list: bool = True,
+    ) -> None:
         self.clean_command = clean_command
+        self.clean_ppas = clean_ppas
+        self.clean_cache = clean_cache
+        self.preserve_apt_list = preserve_apt_list
         self._added_ppas: list[str] = []
         self._temporary_packages: list[str] = []
 
@@ -60,19 +70,23 @@ class AptInstallSession:
             self._added_ppas.append(name)
         Invoker.invoke("apt-get update -y")
 
-    def cleanup(self, backup: Path) -> list[Exception]:
-        commands = [
-            *(
+    def cleanup(self, backup: Path | None = None) -> list[Exception]:
+        commands: list[str] = []
+        if self.clean_ppas:
+            commands.extend(
                 f"add-apt-repository -y --no-update --remove {ppa}"
                 for ppa in reversed(self._added_ppas)
-            ),
-            self.clean_command,
-            *(
-                f"apt-get -y purge {package} --auto-remove"
-                for package in reversed(self._temporary_packages)
-            ),
-            f"rm -rf -- {APT_LISTS_DIR} && mv -- {shlex.quote(str(backup))} {APT_LISTS_DIR}",
-        ]
+            )
+        if self.clean_cache:
+            commands.append(self.clean_command)
+        commands.extend(
+            f"apt-get -y purge {package} --auto-remove"
+            for package in reversed(self._temporary_packages)
+        )
+        if self.preserve_apt_list and backup is not None:
+            commands.append(
+                f"rm -rf -- {APT_LISTS_DIR} && mv -- {shlex.quote(str(backup))} {APT_LISTS_DIR}"
+            )
         failures: list[Exception] = []
         for command in commands:
             try:
@@ -83,12 +97,25 @@ class AptInstallSession:
 
 
 @contextmanager
-def apt_install_session(clean_command: str) -> Iterator[AptInstallSession]:
+def apt_install_session(
+    clean_command: str,
+    *,
+    clean_ppas: bool = True,
+    clean_cache: bool = True,
+    preserve_apt_list: bool = True,
+) -> Iterator[AptInstallSession]:
     with tempfile.TemporaryDirectory() as tempdir:
-        # Do not attempt a restore unless the backup completed successfully.
-        Invoker.invoke(f"cp -p -R {APT_LISTS_DIR} {shlex.quote(tempdir)}")
-        backup = Path(tempdir) / "lists"
-        session = AptInstallSession(clean_command)
+        backup: Path | None = None
+        if preserve_apt_list:
+            # Do not attempt a restore unless the backup completed successfully.
+            Invoker.invoke(f"cp -p -R {APT_LISTS_DIR} {shlex.quote(tempdir)}")
+            backup = Path(tempdir) / "lists"
+        session = AptInstallSession(
+            clean_command,
+            clean_ppas=clean_ppas,
+            clean_cache=clean_cache,
+            preserve_apt_list=preserve_apt_list,
+        )
         install_error: BaseException | None = None
         try:
             yield session

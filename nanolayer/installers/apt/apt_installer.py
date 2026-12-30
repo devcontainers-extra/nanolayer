@@ -32,13 +32,21 @@ class AptInstaller:
         packages: list[str],
         ppas: list[str] | None = None,
         force_ppas_on_non_ubuntu: bool = False,
+        clean_ppas: bool = True,
+        clean_cache: bool = True,
+        preserve_apt_list: bool = True,
     ) -> None:
         assert (
             cls.is_debian_like()
         ), "apt should be used on debian-like linux distribution (debian, ubuntu, raspian  etc)"
 
         package_args = shlex.join([package.strip() for package in packages])
-        with apt_install_session("apt clean") as session:
+        with apt_install_session(
+            "apt clean",
+            clean_ppas=clean_ppas,
+            clean_cache=clean_cache,
+            preserve_apt_list=preserve_apt_list,
+        ) as session:
             Invoker.invoke("apt update -y")
             if ppas:
                 session.add_ppas(

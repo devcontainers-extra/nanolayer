@@ -90,10 +90,10 @@ flowchart TB
 
 #### APT Session & Rollback (`nanolayer/installers/apt_common.py`)
 
-- **Snapshot before mutation**: `apt_install_session(clean_command)` backs up `/var/lib/apt/lists` (`cp -p -R`) into a `TemporaryDirectory` before yielding `AptInstallSession`. Restore is never attempted unless the backup succeeded.
+- **Snapshot before mutation**: When `preserve_apt_list=True` (default), `apt_install_session()` backs up `/var/lib/apt/lists` (`cp -p -R`) into a `TemporaryDirectory` before yielding `AptInstallSession`. Restore is never attempted unless the backup succeeded, and is skipped when `--no-preserve-apt-list` is passed.
 - **Idempotent temporary packages**: `ensure_temporary_package()` checks `dpkg -s` first so pre-installed packages are never purged during cleanup.
 - **Safe PPA lifecycle**: `add_ppas()` warns and skips on non-Ubuntu distros unless `--force-ppas-on-non-ubuntu` is set; installs `software-properties-common` (plus `python3-launchpadlib` on Debian) as temporary packages; adds each PPA with `add-apt-repository -y --no-update`; and runs a single `apt-get update -y` afterward so a failed index refresh cannot lose tracked additions.
-- **Reverse-order cleanup & error preservation**: `cleanup()` runs in `finally` to remove added PPAs in reverse order, execute `clean_command`, purge temporary packages (`apt-get -y purge ... --auto-remove`), and restore `/var/lib/apt/lists`. If installation succeeded and cleanup failed, it raises `ExceptionGroup("APT cleanup failed", failures)`; if installation failed and cleanup also failed, each cleanup error is attached via `install_error.add_note(...)` so the root cause is never masked.
+- **Reverse-order cleanup & error preservation**: `cleanup()` runs in `finally` to remove added PPAs in reverse order (unless `--no-clean-ppas`), execute `clean_command` (unless `--no-clean-cache`), always purge temporary helper packages (`apt-get -y purge ... --auto-remove`), and restore `/var/lib/apt/lists` (unless `--no-preserve-apt-list`). If installation succeeded and cleanup failed, it raises `ExceptionGroup("APT cleanup failed", failures)`; if installation failed and cleanup also failed, each cleanup error is attached via `install_error.add_note(...)` so the root cause is never masked.
 
 #### `gh-release` Resolution Pipeline (`nanolayer/installers/gh_release/`)
 

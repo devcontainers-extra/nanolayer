@@ -109,13 +109,20 @@ use `--asset-regex` to point to a verified shared archive if one exists.
 
 ### 2. Debian / Ubuntu Packages (`apt-get`, `apt`, `aptitude`)
 
-Installs packages with `--no-install-recommends` (for `apt-get` and `apt`), cleans archives, removes temporary PPAs and PPA helper packages, and restores `/var/lib/apt/lists` to its pre-run state:
+Installs packages with `--no-install-recommends` (for `apt-get` and `apt`), cleans archives, removes temporary PPAs and PPA helper packages, and restores `/var/lib/apt/lists` to its pre-run state by default:
 
 ```shell
 nanolayer install apt-get jq,curl
 nanolayer install apt neovim --ppas ppa:neovim-ppa/stable
 nanolayer install aptitude neovim --ppas ppa:neovim-ppa/stable --force-ppas-on-non-ubuntu
 ```
+
+Key options:
+- `--ppas TEXT`: Comma-separated list of PPAs to add before installing.
+- `--force-ppas-on-non-ubuntu / --no-force-ppas-on-non-ubuntu`: Allow PPA installation on non-Ubuntu Debian derivatives (default: `--no-force-ppas-on-non-ubuntu`).
+- `--clean-ppas / --no-clean-ppas`: Remove added PPAs after installation completes (default: `--clean-ppas`; temporary PPA helper packages are always purged).
+- `--clean-cache / --no-clean-cache`: Clean downloaded package archives during session cleanup (default: `--clean-cache`).
+- `--preserve-apt-list / --no-preserve-apt-list`: Snapshot and restore `/var/lib/apt/lists` to its pre-run state (default: `--preserve-apt-list`).
 
 ### 3. Alpine Packages (`apk`)
 
