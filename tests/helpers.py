@@ -76,6 +76,8 @@ def _generate_test_feature(
     image: str,
     test_command: str,
     dependencies: Optional[list[str]] = None,
+    feature_name: Optional[str] = None,
+    feature_description: str = "",
 ) -> None:
     src_dir = output_dir / "src" / feature_id
     test_dir = output_dir / "test" / feature_id
@@ -85,7 +87,8 @@ def _generate_test_feature(
     feature_json = {
         "id": feature_id,
         "version": "0.0.0",
-        "name": feature_id,
+        "name": feature_name or feature_id,
+        "description": feature_description,
         "mounts": mounts,
         "containerEnv": container_env,
     }
@@ -98,15 +101,38 @@ def _generate_test_feature(
         (src_dir / "requirements.txt").write_text(
             "\n".join(dependencies) + "\n", encoding="utf-8"
         )
-        install_lines.append(
-            "if ! python3 -m pip --version >/dev/null 2>&1; then "
-            "if command -v apk >/dev/null 2>&1; then apk add --no-cache python3 py3-pip; "
-            "elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y --no-install-recommends python3 python3-pip; "
-            'else echo "No supported package manager found to install pip" >&2; exit 1; fi; '
-            "fi"
+        py312_check = (
+            "python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'"
+            " >/dev/null 2>&1"
         )
-        install_lines.append(
-            'python3 -m pip install --no-cache-dir --break-system-packages -r "$(dirname "$0")/requirements.txt"'
+        install_lines.extend(
+            [
+                f"if ! {py312_check} || ! python3 -m pip --version >/dev/null 2>&1; then",
+                "  if command -v apk >/dev/null 2>&1; then",
+                "    apk add --no-cache python3 py3-pip",
+                "  elif command -v apt-get >/dev/null 2>&1; then",
+                "    apt-get update && apt-get install -y --no-install-recommends python3 python3-pip",
+                "  elif command -v dnf >/dev/null 2>&1; then",
+                f"    if {py312_check}; then",
+                "      dnf install -y python3-pip",
+                "    elif dnf install -y python3.12 python3.12-pip; then",
+                '      ln -sf "$(command -v python3.12)" /usr/local/bin/python3',
+                "      hash -r",
+                "    else",
+                "      dnf install -y python3 python3-pip",
+                "    fi",
+                "    dnf clean all",
+                "  else",
+                '    echo "No supported package manager found to install Python 3.12+ and pip" >&2',
+                "    exit 1",
+                "  fi",
+                "fi",
+                'PIP_BREAK_FLAG=""',
+                'if python3 -m pip install --help 2>/dev/null | grep -q -- "--break-system-packages"; then',
+                '  PIP_BREAK_FLAG="--break-system-packages"',
+                "fi",
+                'python3 -m pip install --no-cache-dir $PIP_BREAK_FLAG -r "$(dirname "$0")/requirements.txt"',
+            ]
         )
     if setup_command:
         install_lines.append(setup_command)
@@ -139,7 +165,16 @@ def execute_current_python_in_container(
     nanolayer_version: Optional[str] = None,  # kept for call-site compatibility
 ) -> int:
     del nanolayer_version
-    feature_id = "test"
+    feature_id = "nanolayer-test-harness"
+    current_test = os.environ.get("PYTEST_CURRENT_TEST", "")
+    if current_test:
+        current_test = current_test.rsplit(" (", 1)[0]
+    feature_name = f"Nanolayer Integration Test ({image}, {docker_platform})"
+    feature_description = (
+        f"Runs {current_test}"
+        if current_test
+        else f"Integration test harness for {image} ({docker_platform})"
+    )
     mounts: list[dict[str, str]] = []
     target_mounts_location = f"/mnt/{platform.node()}"
 
@@ -213,6 +248,8 @@ def execute_current_python_in_container(
                 image=image,
                 test_command=test_command,
                 dependencies=dependencies,
+                feature_name=feature_name,
+                feature_description=feature_description,
             )
 
             remote_user_cmd = (
