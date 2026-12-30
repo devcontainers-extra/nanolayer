@@ -104,6 +104,61 @@ def test_github_urlopen_reraises_401_when_unauthenticated(
     assert calls == 1
 
 
+def test_github_urlopen_warns_once_when_unauthenticated_and_logs_rate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setattr(github_mod, "GITHUB_TOKEN_SECRET_PATHS", ())
+    monkeypatch.setattr(github_mod, "_unauthenticated_warning_emitted", False)
+
+    calls = 0
+
+    def fake_urlopen_with_retry(
+        url_or_request: str | urllib.request.Request,
+        **_kwargs: Any,
+    ) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return _StaticResponse(b'{"ok": true}')
+        headers = HTTPMessage()
+        headers["X-RateLimit-Remaining"] = "0"
+        req_url = (
+            url_or_request
+            if isinstance(url_or_request, str)
+            else url_or_request.full_url
+        )
+        raise urllib.error.HTTPError(
+            req_url, 403, "rate limit exceeded", headers, io.BytesIO(b"")
+        )
+
+    monkeypatch.setattr(github_mod, "urlopen_with_retry", fake_urlopen_with_retry)
+
+    with caplog.at_level("WARNING", logger="nanolayer.utils.github"):
+        with github_urlopen("https://api.github.com/rate_limit") as r1:
+            assert r1.read() == b'{"ok": true}'
+        with github_urlopen("https://api.github.com/rate_limit") as r2:
+            assert r2.read() == b'{"ok": true}'
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            github_urlopen("https://api.github.com/repos/org/repo/releases")
+        exc_info.value.close()
+
+    unauth_warnings = [
+        rec.message
+        for rec in caplog.records
+        if "unauthenticated GitHub API requests" in rec.message
+    ]
+    rate_limit_warnings = [
+        rec.message
+        for rec in caplog.records
+        if "GitHub API rate limit hit" in rec.message
+    ]
+    assert len(unauth_warnings) == 1
+    assert len(rate_limit_warnings) == 1
+
+
 @pytest.mark.integration
 def test_github_urlopen_live_401_fallback_against_github_api(
     monkeypatch: pytest.MonkeyPatch,

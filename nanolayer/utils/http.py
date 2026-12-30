@@ -1,8 +1,10 @@
+import email.utils
 import http.client
 import logging
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -11,6 +13,15 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_BACKOFF_SECONDS = 0.5
 MAX_RETRY_AFTER_SECONDS = 5.0
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+
+def _is_retryable_http_error(exc: urllib.error.HTTPError) -> bool:
+    if exc.code in RETRYABLE_STATUS_CODES:
+        return True
+    if exc.code == 403 and exc.headers is not None:
+        # GitHub secondary rate limits return HTTP 403 with Retry-After.
+        return exc.headers.get("Retry-After") is not None
+    return False
 
 
 def _retry_delay(
@@ -26,7 +37,15 @@ def _retry_delay(
                 if parsed >= 0:
                     return min(parsed, MAX_RETRY_AFTER_SECONDS)
             except ValueError:
-                pass
+                try:
+                    dt = email.utils.parsedate_to_datetime(retry_after)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    delta = (dt - datetime.now(timezone.utc)).total_seconds()
+                    if delta >= 0:
+                        return min(delta, MAX_RETRY_AFTER_SECONDS)
+                except (TypeError, ValueError, OverflowError):
+                    pass
     return backoff_seconds * (2**attempt)
 
 
@@ -49,7 +68,7 @@ def urlopen_with_retry(
         try:
             return urllib.request.urlopen(url_or_request, timeout=timeout)  # nosec
         except urllib.error.HTTPError as exc:
-            if exc.code not in RETRYABLE_STATUS_CODES or attempt == max_retries:
+            if not _is_retryable_http_error(exc) or attempt == max_retries:
                 raise
             delay = _retry_delay(attempt, backoff_seconds, exc)
             exc.close()

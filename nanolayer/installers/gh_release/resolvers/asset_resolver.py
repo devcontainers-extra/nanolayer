@@ -36,7 +36,18 @@ class AssetResolver:
     }
     GENERIC_ARM = r"arm(?![_-]64)|(?:gnu|musl)?eabi(?:hf)?"
     GLIBC = r"gnu(?:eabi(?:hf)?|abi64|abin32)?|glibc(?:\d+)?"
-    MUSL = r"musl(?:eabi(?:hf)?)?"
+    MUSL = r"(?:lib)?musl(?:eabi(?:hf)?)?"
+    EXPLICIT_32BIT_X86 = r"i?386|i?686|x86[_-]32|32[-_]?bit"
+    BARE_X86 = r"x86(?![_-]64)"
+    COMPACT_PLATFORM_ARCH_REGEX = re.compile(
+        r"(?i)(?<![a-z0-9])"
+        r"(linux|darwin|macos|osx|windows|win|freebsd|netbsd|openbsd)"
+        r"(amd64|x86[_-]?64|x64|arm64|aarch64|armv[567](?:hf|l)?|armhf|arm32|arm"
+        r"|i?386|i?686|ppc64(?:le)?|s390x?|riscv64|loongarch64|loong64"
+        r"|mips(?:64)?(?:el)?|sparc(?:64)?)"
+        r"(?![a-z0-9])"
+    )
+    OPTIONAL_BUILD_FLAVORS = r"sqlite|cgo|nocgo"
     ARCHIVE_SUFFIX = re.compile(
         r"(?i)(?:\.tar\.(?:gz|bz2|xz|zst)|\.(?:tar|tgz|tbz2|txz|zip|gz|bz2|xz|zst))$"
     )
@@ -148,18 +159,34 @@ class AssetResolver:
             cls.ReleaseAsset.model_validate(asset) for asset in release_dict["assets"]
         ]
 
-    @staticmethod
-    def _has_token(pattern: str, name: str) -> bool:
-        return re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", name, re.I) is not None
+    @classmethod
+    def _normalize_name(cls, name: str) -> str:
+        return cls.COMPACT_PLATFORM_ARCH_REGEX.sub(r"\1_\2", name)
+
+    @classmethod
+    def _has_token(cls, pattern: str, name: str) -> bool:
+        normalized = cls._normalize_name(name)
+        return (
+            re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", normalized, re.I)
+            is not None
+        )
 
     @classmethod
     def _architectures(
-        cls, name: str
+        cls, name: str, *, bare_x86_as_x86_64: bool = False
     ) -> set[LinuxInformationDesk.Architecture]:
         markers = {
             arch for arch, regex in cls.ARCH_REGEX_MAP.items()
             if cls._has_token(regex, name)
         }
+        if (
+            bare_x86_as_x86_64
+            and LinuxInformationDesk.Architecture.I386 in markers
+            and cls._has_token(cls.BARE_X86, name)
+            and not cls._has_token(cls.EXPLICIT_32BIT_X86, name)
+        ):
+            markers.discard(LinuxInformationDesk.Architecture.I386)
+            markers.add(LinuxInformationDesk.Architecture.x86_64)
         if cls._has_token(cls.GENERIC_ARM, name) and markers.isdisjoint({
             LinuxInformationDesk.Architecture.ARMV5,
             LinuxInformationDesk.Architecture.ARMV6,
@@ -169,6 +196,11 @@ class AssetResolver:
         }):
             # Bare arm / EABI is not evidence of ARM64.
             markers.add(LinuxInformationDesk.Architecture.ARM32)
+        if not markers and cls._has_token(
+            cls.BITNESS_REGEX_MAP[LinuxInformationDesk.Bitness.B64BIT], name
+        ):
+            # GoReleaser-style "64bit" without another arch token denotes x86_64.
+            markers.add(LinuxInformationDesk.Architecture.x86_64)
         return markers
 
     @staticmethod
@@ -219,6 +251,14 @@ class AssetResolver:
                     f"No matches found for --asset-regex {asset_regex!r}: {context}"
                 )
 
+        bare_x86_as_x86_64 = (
+            arch == LinuxInformationDesk.Architecture.x86_64
+            and not any(
+                LinuxInformationDesk.Architecture.x86_64 in cls._architectures(a.name)
+                for a in assets
+            )
+        )
+
         # Compatibility checks are mandatory unless that category was disabled.
         compatible = []
         rejected = []
@@ -226,7 +266,8 @@ class AssetResolver:
             name = asset.name
             reason = None
             if filter_assets_by_architecture and (
-                cls._architectures(name) - {arch}
+                cls._architectures(name, bare_x86_as_x86_64=bare_x86_as_x86_64)
+                - {arch}
             ):
                 reason = "incompatible architecture"
             elif filter_assets_by_platform and any(
@@ -294,18 +335,23 @@ class AssetResolver:
             assets = [asset for asset in assets if predicate(asset.name)] or assets
 
         if filter_assets_by_architecture:
-            prefer(lambda name: arch in cls._architectures(name))
+            prefer(
+                lambda name: arch
+                in cls._architectures(name, bare_x86_as_x86_64=bare_x86_as_x86_64)
+            )
         if filter_assets_by_platform:
             prefer(lambda name: cls._has_token(
                 cls.PLATFORM_REGEX_MAP[cls.PlatformType.LINUX], name
             ))
             if abi == "musl":
                 prefer(lambda name: cls._has_token(cls.MUSL + "|alpine", name))
+                prefer(lambda name: cls._has_token(r"static", name))
             elif abi == "glibc":
                 prefer(lambda name: cls._has_token(cls.GLIBC, name))
                 # A musl label does not prove a dynamic musl requirement (e.g.
                 # static builds). Keep it eligible, but prefer a neutral name.
                 prefer(lambda name: not cls._has_token(cls.MUSL + "|alpine", name))
+                prefer(lambda name: not cls._has_token(r"static", name))
             for distro_hint in (distro, distro_like):
                 if distro_hint is not None:
                     hint = distro_hint.value
@@ -314,6 +360,9 @@ class AssetResolver:
                         return cls._has_token(expected, name)
 
                     prefer(_matches_distro)
+
+        if len(assets) > 1:
+            prefer(lambda name: not cls._has_token(cls.OPTIONAL_BUILD_FLAVORS, name))
 
         if len(assets) > 1:
             candidates = sorted(asset.name for asset in assets)

@@ -111,6 +111,51 @@ def test_urlopen_with_retry_retries_transient_errors_and_not_404(
     assert not_found_attempts == 1
 
 
+def test_urlopen_with_retry_retries_403_only_with_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secondary_attempts = 0
+    sleeps: list[float] = []
+
+    def _fake_secondary_rate_limit(
+        req: Any, timeout: float | None = None
+    ) -> _DummyResponse:
+        nonlocal secondary_attempts
+        secondary_attempts += 1
+        if secondary_attempts == 1:
+            raise _make_http_error(
+                "https://api.github.com/repos/org/repo/releases",
+                403,
+                {"Retry-After": "0"},
+            )
+        return _DummyResponse(b"ok-after-403")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_secondary_rate_limit)
+    monkeypatch.setattr(http_mod.time, "sleep", sleeps.append)
+
+    with urlopen_with_retry(
+        "https://api.github.com/repos/org/repo/releases",
+        max_retries=2,
+        backoff_seconds=0.1,
+    ) as resp:
+        assert resp.read() == b"ok-after-403"
+    assert secondary_attempts == 2
+    assert len(sleeps) == 1
+
+    plain_403_attempts = 0
+
+    def _fake_plain_403(req: Any, timeout: float | None = None) -> _DummyResponse:
+        nonlocal plain_403_attempts
+        plain_403_attempts += 1
+        raise _make_http_error("https://api.github.com/repos/org/private", 403)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_plain_403)
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urlopen_with_retry("https://api.github.com/repos/org/private", max_retries=2)
+    assert exc_info.value.code == 403
+    assert plain_403_attempts == 1
+
+
 def test_archive_extract_blocks_zip_slip_and_extracts_safe_archives(
     tmp_path: Path,
 ) -> None:
