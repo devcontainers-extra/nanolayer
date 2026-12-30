@@ -10,6 +10,7 @@ from nanolayer.installers.aptitude.aptitude_installer import AptitudeInstaller
 from nanolayer.installers.devcontainer_feature.oci_feature_installer import (
     OCIFeatureInstaller,
 )
+from nanolayer.installers.dnf.dnf_installer import DnfInstaller
 from nanolayer.installers.gh_release.gh_release_installer import GHReleaseInstaller
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,15 @@ def install_apk_packages(
     packages: str = typer.Argument(None, help="comma separated list of apk packages")
 ) -> None:
     ApkInstaller.install(
+        packages=packages.split(","),
+    )
+
+
+@app.command("dnf")
+def install_dnf_packages(
+    packages: str = typer.Argument(None, help="comma separated list of dnf packages"),
+) -> None:
+    DnfInstaller.install(
         packages=packages.split(","),
     )
 
