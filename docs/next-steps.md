@@ -1,7 +1,7 @@
 # Nanolayer Modernization Handoff & Incremental Bring-Up Guide
 
 
-## 1. Pickup Playbook After Next `run-tests` / `online-tests` Runs
+## 1. Pickup Playbook After Next `run-tests` Runs
 
 ### If the Next Test Runs PASS
 1. **Verify job coverage & clean logs**:
@@ -12,10 +12,10 @@
 
 ### If the Next Test Runs FAIL
 1. **Jobs unexpectedly skipped in `run-tests.yaml`**:
-   - Inspect `changes` job logs. Remember `dorny/paths-filter` compares against the PR base on `pull_request`, against the previous push on `push`, and is bypassed on `workflow_dispatch`. Note that `.github/workflows/online-tests.yaml` and `.md` files are intentionally excluded from `relevant_files` in `run-tests.yaml`.
-2. **Docker / GitHub API / distro mirror failures in `run-tests` or `stage-3-installers`**:
+   - Inspect `changes` job logs. Remember `dorny/paths-filter` compares against the PR base on `pull_request`, against the previous push on `push`, and is bypassed on `workflow_dispatch`. Note that `.md` files are intentionally excluded from `relevant_files` in `run-tests.yaml`.
+2. **Docker / GitHub API / distro mirror failures in `run-tests`**:
    - **GitHub `403`/`429` rate limit**: Verify `GITHUB_TOKEN` is populated and forwarded into the container environment.
-   - **Transient `apt-get` / `apk` mirror `5xx` or connection reset**: Re-run just the affected slice via `gh workflow run online-tests.yaml -f stage=stage-3-integration` or `gh workflow run run-tests.yaml -f stage=integration`; if recurring, add `Acquire::Retries "3"` / `--retries` in the installer layer.
+   - **Transient `apt-get` / `apk` mirror `5xx` or connection reset**: Re-run just the integration stage via `gh workflow run run-tests.yaml -f stage=integration`; if recurring, add `Acquire::Retries "3"` / `--retries` in the installer layer.
    - **QEMU `linux/arm64` hang or timeout**: Isolate `arm64` tests (`-k "arm64"`) and consider moving `arm64` jobs to native `ubuntu-24.04-arm` runners (already proven in `release-binaries.yaml`).
 3. **Packaging or binary smoke failure (`packaging-test` / `binary-smoke-test`)**:
    - Check the resolved versions of `setuptools`, `wheel`, `pyinstaller`, `pydantic`, and `typer` in the workflow's `pip install` output against `pyproject.toml` bounds; reproduce fast via `gh workflow run run-tests.yaml -f stage=binary` or `stage=packaging-registry`.
@@ -28,7 +28,7 @@
 - [x] Consolidate and merge all prior feature/modernization branches into `main` and set `main` as the repository default branch.
 - [x] Create the active `ci` development branch for ongoing CI and test iteration.
 - [x] Commit `uv.lock` (keep if adopting `uv`, or remove with `git rm uv.lock` if not needed).
-- [x] Open PR `ci` → `main` to trigger `run-tests.yaml` via `on: pull_request`, apply Section 1 triage if anything fails, merge once green, and run `online-tests.yaml` (`stage=all`) via `workflow_dispatch` from `main`.
+- [x] Open PR `ci` → `main` to trigger `run-tests.yaml` via `on: pull_request`, apply Section 1 triage if anything fails, merge once green, and run `run-tests.yaml` (`stage=all`) via `workflow_dispatch` from `main`.
 
 ### Milestone 2: Coverage Completion & Installer Resilience (In Progress)
 - [x] Add offline unit tests for `devcontainer-feature` (`tests/installers/devcontainer_feature/test_oci_feature_installer.py`).
@@ -43,7 +43,7 @@
 
 ### Milestone 4: Native ARM64 CI & Caching Optimization (Follow-Up)
 - Split `linux/arm64` integration test cases onto native `ubuntu-24.04-arm` GitHub runners instead of QEMU on `ubuntu-latest` to eliminate cross-arch emulation overhead.
-- Add `actions/setup-python` pip caching and Docker layer caching across `run-tests.yaml` and `online-tests.yaml` to shave setup time off every run.
+- Add `actions/setup-python` pip caching and Docker layer caching in `run-tests.yaml` to shave setup time off every run.
 
 ---
 
@@ -121,4 +121,4 @@ NANOLAYER_BINARY="$PWD/dist/nanolayer" python -m pytest -m binary -s -v tests/te
 
 ### Stage 5: Push & Cloud CI Verification
 - Review `git diff` / `git status`, stage workflow and documentation updates, commit on `ci`, and push to GitHub.
-- Open a PR `ci` → `main` (or dispatch workflows from `main`) so `.github/workflows/run-tests.yaml` runs the path-filtered Python 3.12–3.14 + QEMU `arm64` suite and `.github/workflows/online-tests.yaml` runs the Stage 0–4 reference checks in the cloud.
+- Open a PR `ci` → `main` (or dispatch `.github/workflows/run-tests.yaml` from `main`) so it runs the path-filtered Python 3.12–3.14 + QEMU `arm64` suite in the cloud.
