@@ -41,13 +41,20 @@ jobs:
     name: Update and pin GitHub Actions to commit SHAs
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
     steps:
+      - name: Verify PINACT_TOKEN secret is configured
+        env:
+          PINACT_TOKEN: ${{ secrets.PINACT_TOKEN }}
+        run: |
+          if [ -z "$PINACT_TOKEN" ]; then
+            echo "::error::PINACT_TOKEN secret is required to push changes under .github/workflows/. Add a PAT with Workflows, Contents, and Pull requests write access as repository secret PINACT_TOKEN."
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          token: ${{ secrets.PINACT_TOKEN }}
 
       - name: Install pinact
         env:
@@ -64,7 +71,7 @@ jobs:
 
       - name: Create or update pull request
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PINACT_TOKEN }}
         run: |
           if git diff --quiet -- .github/workflows; then
             echo "All GitHub Actions are already pinned and up to date."
