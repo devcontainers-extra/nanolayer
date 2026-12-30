@@ -45,14 +45,29 @@ def nanolayer_binary() -> Path:
     return binary_path
 
 
+_DNF_IMAGE_TOKENS = (
+    "almalinux",
+    "centos",
+    "fedora",
+    "oraclelinux",
+    "rhel",
+    "rockylinux",
+    "ubi",
+)
+
+
+def _get_pkg_install_cmd(smoke_image: str) -> str:
+    image_lower = smoke_image.lower()
+    if "alpine" in image_lower:
+        return "nanolayer install apk bash,jq,ca-certificates"
+    if any(token in image_lower for token in _DNF_IMAGE_TOKENS):
+        return "nanolayer install dnf jq,ca-certificates"
+    return "nanolayer install apt jq,ca-certificates"
+
+
 def test_binary_in_bare_container(nanolayer_binary: Path) -> None:
     smoke_image = os.environ.get("NANOLAYER_SMOKE_IMAGE", "debian:bookworm-slim")
-    is_alpine = "alpine" in smoke_image.lower()
-    pkg_install_cmd = (
-        "nanolayer install apk bash,jq,ca-certificates"
-        if is_alpine
-        else "nanolayer install apt jq,ca-certificates"
-    )
+    pkg_install_cmd = _get_pkg_install_cmd(smoke_image)
 
     docker_cmd = [
         "docker",
