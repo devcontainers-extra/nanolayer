@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=70.0.0", "setuptools-scm>=8.0.0"]
+requires = ["setuptools>=70.0.0", "setuptools-scm>=10.3.4"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -38,7 +38,7 @@ dev = [
     "build>=1.6.1,<2.0.0",
     "setuptools>=84.2.1,<85.0.0",
     "wheel>=0.48.0,<1.0.0",
-    "setuptools-scm>=9.2.2,<11.0.0",
+    "setuptools-scm>=10.3.4,<11.0.0",
     "packaging>=26.4,<27.0.0",
     "pyinstaller>=6.22.3,<7.0.0",
     "twine>=7.0.0,<8.0.0",
@@ -94,7 +94,7 @@ dev = [
     "build>=1.6.1,<2.0.0",
     "setuptools>=84.2.1,<85.0.0",
     "wheel>=0.48.0,<1.0.0",
-    "setuptools-scm>=9.2.2,<11.0.0",
+    "setuptools-scm>=10.3.4,<11.0.0",
     "packaging>=26.4,<27.0.0",
     "pyinstaller>=6.22.3,<7.0.0",
     "twine>=7.0.0,<8.0.0",
