@@ -171,6 +171,8 @@ nanolayer --release-version  # Corresponding GitHub release tag (e.g. v0.6.0)
 
 ## Development & Testing
 
+For an in-depth overview of the package structure, installer internals, test harness, and CI/CD workflows, see [docs/architecture.md](docs/architecture.md).
+
 Use the provided `.devcontainer` or a Linux host with Python 3.12+. The unit suite needs neither Docker nor network access after dependency installation. The Docker-backed checks also need Docker, Buildx/QEMU, and `@devcontainers/cli`.
 
 ```shell

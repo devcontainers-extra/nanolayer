@@ -4,6 +4,8 @@ Thanks for your interest in contributing!
 
 ## Development Setup
 
+See [docs/architecture.md](docs/architecture.md) for an overview of the repository layout, installer architecture, test tiers, and CI/CD workflows.
+
 Use the included `.devcontainer` or a Linux environment with Python 3.12+:
 
 ```shell
