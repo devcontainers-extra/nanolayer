@@ -31,7 +31,7 @@ docker run --rm \
 
     rm -rf dist build
     python -m build --wheel
-    for whl in dist/*.whl; do python -m pip install "${whl}[dev]"; done
+    for whl in dist/*.whl; do python -m pip install "${whl}[binary]"; done
     pyinstaller \
       --onefile \
       --name "$BINARY_NAME" \
