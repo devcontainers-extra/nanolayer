@@ -3,7 +3,7 @@ from importlib.metadata import version
 
 from nanolayer.utils.github import github_urlopen
 
-OWN_REPO = "devcontainers-extra/nanolayer"
+OWN_REPO = "mamanakis/nanolayer"
 OWN_PACKAGE = "nanolayer"
 
 

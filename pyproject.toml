@@ -45,9 +45,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/devcontainers-extra/nanolayer"
-Repository = "https://github.com/devcontainers-extra/nanolayer"
-Issues = "https://github.com/devcontainers-extra/nanolayer/issues"
+Homepage = "https://github.com/mamanakis/nanolayer"
+Repository = "https://github.com/mamanakis/nanolayer"
+Issues = "https://github.com/mamanakis/nanolayer/issues"
 
 [project.scripts]
 nanolayer = "nanolayer.__main__:main"

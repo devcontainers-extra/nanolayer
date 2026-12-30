@@ -6,7 +6,7 @@
 
 ### Standalone Binary (Recommended for Dockerfiles & Devcontainer Features)
 
-Prebuilt standalone Linux binaries are published on [GitHub Releases](https://github.com/devcontainers-extra/nanolayer/releases) for both `glibc` (Debian/Ubuntu) and `musl` (Alpine) across `x86_64` and `aarch64`:
+Prebuilt standalone Linux binaries are published on [GitHub Releases](https://github.com/mamanakis/nanolayer/releases) for both `glibc` (Debian, Ubuntu, RHEL/Fedora, etc.) and `musl` (Alpine) across `x86_64` and `aarch64`:
 
 | Target Triple | Architecture | Libc / Distro |
 |:---|:---|:---|
@@ -37,7 +37,7 @@ RUN uname_m="$(uname -m)" && \
       aarch64|arm64) arch="aarch64" ;; \
       *) echo "Unsupported arch: $uname_m" >&2; exit 1 ;; \
     esac && \
-    curl -sfL "https://github.com/devcontainers-extra/nanolayer/releases/latest/download/nanolayer-${arch}-unknown-linux-gnu.tgz" | tar fxvz - -C /tmp && \
+    curl -sfL "https://github.com/mamanakis/nanolayer/releases/latest/download/nanolayer-${arch}-unknown-linux-gnu.tgz" | tar fxvz - -C /tmp && \
     chmod 755 /tmp/nanolayer && \
     /tmp/nanolayer install apt-get htop && \
     rm /tmp/nanolayer
@@ -125,7 +125,15 @@ Installs packages cleanly on Alpine Linux while preserving and restoring `/var/c
 nanolayer install apk bash,jq,ca-certificates
 ```
 
-### 4. Dev Container Features (`devcontainer-feature`)
+### 4. RHEL / Fedora Packages (`dnf`)
+
+Installs packages cleanly on RHEL/Fedora-like Linux distributions (RHEL, Fedora, CentOS, Rocky Linux, AlmaLinux, Universal Blue, etc.) and always cleans caches via `dnf clean all`:
+
+```shell
+nanolayer install dnf jq,curl
+```
+
+### 5. Dev Container Features (`devcontainer-feature`)
 
 Downloads, configures, and runs any OCI-published [Dev Container Feature](https://containers.dev/features) directly inside a Dockerfile or container:
 
