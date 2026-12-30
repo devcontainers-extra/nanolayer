@@ -4,14 +4,13 @@ import logging
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, Extra, Field, root_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 logger = logging.getLogger(__name__)
 
 
 class FeatureOptionItem(BaseModel):
-    class Config:
-        extra = Extra.ignore
+    model_config = ConfigDict(extra="ignore")
 
     default: bool = Field(
         ...,
@@ -28,8 +27,7 @@ class FeatureOptionItem(BaseModel):
 
 
 class FeatureOptionItem1(BaseModel):
-    class Config:
-        extra = Extra.ignore
+    model_config = ConfigDict(extra="ignore")
 
     default: Optional[str] = Field(
         "",
@@ -50,8 +48,7 @@ class FeatureOptionItem1(BaseModel):
 
 
 class FeatureOptionItem2(BaseModel):
-    class Config:
-        extra = Extra.ignore
+    model_config = ConfigDict(extra="ignore")
 
     default: str = Field(
         ...,
@@ -71,8 +68,10 @@ class FeatureOptionItem2(BaseModel):
     )
 
 
-class FeatureOption(BaseModel):
-    __root__: Union[FeatureOptionItem, FeatureOptionItem1, FeatureOptionItem2]
+class FeatureOption(
+    RootModel[Union[FeatureOptionItem, FeatureOptionItem1, FeatureOptionItem2]]
+):
+    root: Union[FeatureOptionItem, FeatureOptionItem1, FeatureOptionItem2]
 
 
 class Type(Enum):
@@ -81,8 +80,7 @@ class Type(Enum):
 
 
 class Mount(BaseModel):
-    class Config:
-        extra = Extra.ignore
+    model_config = ConfigDict(extra="ignore")
 
     source: str = Field(..., description="Mount source.")
     target: str = Field(..., description="Mount target.")
@@ -90,17 +88,16 @@ class Mount(BaseModel):
 
 
 class Feature(BaseModel):
-    @root_validator
-    def __warn_extra_field__(cls, values: Any) -> Any:
-        extra_fields = values.keys() - cls.__fields__.keys()
+    model_config = ConfigDict(extra="ignore")
 
-        if extra_fields:
-            logger.warn(f"extra undocumented fields were found: {extra_fields}")
-
-        return values
-
-    class Config:
-        extra = Extra.ignore
+    @model_validator(mode="before")
+    @classmethod
+    def __warn_extra_field__(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            extra_fields = set(data.keys()) - set(cls.model_fields.keys())
+            if extra_fields:
+                logger.warning(f"extra undocumented fields were found: {extra_fields}")
+        return data
 
     id: str = Field(
         ...,
@@ -165,8 +162,8 @@ class Feature(BaseModel):
     )
 
 
-class DevelopmentContainerFeatureMetadata(BaseModel):
-    __root__: Feature = Field(
+class DevelopmentContainerFeatureMetadata(RootModel[Feature]):
+    root: Feature = Field(
         ...,
         description="Development Container Features Metadata (devcontainer-feature.json). See https://containers.dev/implementors/features/ for more information.",
         title="Development Container Feature Metadata",

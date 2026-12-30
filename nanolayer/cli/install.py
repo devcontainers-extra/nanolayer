@@ -16,8 +16,6 @@ logger = logging.getLogger(__name__)
 
 app = typer.Typer(pretty_exceptions_show_locals=False, pretty_exceptions_short=False)
 
-app.command()
-
 
 def _validate_args(value: Optional[List[str]]) -> Optional[List[str]]:
     if value is not None:
@@ -32,7 +30,7 @@ def _validate_args(value: Optional[List[str]]) -> Optional[List[str]]:
 def install_devcontainer_feature(
     feature: str,
     option: Optional[List[str]] = typer.Option(None, callback=_validate_args),
-    remote_user: Optional[str] = typer.Option(None, callback=_validate_args),
+    remote_user: Optional[str] = typer.Option(None),
     env: Optional[List[str]] = typer.Option(None, callback=_validate_args),
     verbose: bool = False,
     invoke_entrypoint: bool = False,
@@ -126,7 +124,6 @@ def install_aptitude_packages(
 def install_apk_packages(
     packages: str = typer.Argument(None, help="comma separated list of apk packages")
 ) -> None:
-    print("hoii", flush=True)
     ApkInstaller.install(
         packages=packages.split(","),
     )
@@ -149,6 +146,7 @@ def install_gh_release_binary(
     filter_assets_by_platform: bool = True,
     filter_assets_by_misc: bool = True,
     filter_assets_by_bitness: bool = True,
+    prerelease: bool = False,
 ) -> None:
     if binary_names == "":
         raise typer.BadParameter("binary names cannot be empty string")
@@ -167,4 +165,5 @@ def install_gh_release_binary(
         filter_assets_by_platform=filter_assets_by_platform,
         filter_assets_by_misc=filter_assets_by_misc,
         filter_assets_by_bitness=filter_assets_by_bitness,
+        prerelease=prerelease,
     )

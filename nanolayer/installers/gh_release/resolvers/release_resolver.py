@@ -1,12 +1,15 @@
 import json
 import logging
+import os
 import re
-import urllib
-from typing import Any, Dict, List, Optional
-import distutils.spawn
+import shutil
+import subprocess
+from typing import Optional
+from urllib.error import HTTPError
 
-import invoke
 from natsort import natsorted
+
+from nanolayer.utils.github import github_urlopen
 
 logger = logging.getLogger(__name__)
 
@@ -15,28 +18,43 @@ class ReleaseResolver:
     class ReleaseResolverError(Exception):
         pass
 
-    GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z\-\_|.]+)\\?$"
+    GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z+\-\_|.]+)\\?$"
+    PRERELEASE_TAG_REGEX = re.compile(
+        r"(?i)(?:(?:^|[-._])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+)*"
+        r"|\d(?:alpha|beta|rc)\d*"
+        r"|(?:^|[-._])v?\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)"
+        r"(?:\+[0-9A-Za-z.-]+)?$"
+    )
 
     @classmethod
-    def _filter_tags_by_regex(cls, tags: List[str], regex: str) -> List[str]:
-        return list(
-            filter(
-                lambda match: re.match(regex, match) is not None,
-                tags,
-            )
-        )
+    def is_prerelease_tag(cls, tag: str) -> bool:
+        return cls.PRERELEASE_TAG_REGEX.search(tag) is not None
+
+    @classmethod
+    def _filter_tags_by_regex(cls, tags: list[str], regex: str) -> list[str]:
+        return [tag for tag in tags if re.match(regex, tag) is not None]
 
     @classmethod
     def get_version_tags(
         cls, repo: str, release_tag_regex: Optional[str] = None
-    ) -> List[str]:
-        response = invoke.run(
-            f"git ls-remote --tags https://github.com/{repo}", pty=True, hide=True
+    ) -> list[str]:
+        if not cls._git_exists():
+            return []
+
+        env = os.environ.copy()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+
+        response = subprocess.run(
+            ["git", "ls-remote", "--tags", f"https://github.com/{repo}"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        if response.ok:
+        if response.returncode == 0:
             matches = [
                 re.findall(cls.GIT_VERSION_TAG_REGEX, line.strip())
-                for line in response.stdout.split("\n")
+                for line in response.stdout.splitlines()
             ]
             # merge match tuples into a full version string
             stringified_matches = [match[0] for match in matches if len(match) == 1]
@@ -51,15 +69,24 @@ class ReleaseResolver:
     @classmethod
     def valid_version(cls, value: str) -> bool:
         normalized_value = value.lstrip("v")
-        return normalized_value[0].isalpha() or normalized_value[0].isdigit()
+        return bool(normalized_value) and (
+            normalized_value[0].isalpha() or normalized_value[0].isdigit()
+        )
+
+    @staticmethod
+    def _version_sort_key(version: str) -> str:
+        return version.removeprefix("v").removeprefix("V")
 
     @classmethod
     def get_latest_git_version_tag(
-        cls, repo: str, release_tag_regex: Optional[str] = None
+        cls,
+        repo: str,
+        release_tag_regex: Optional[str] = None,
+        prerelease: bool = False,
     ) -> str:
         all_version_tags = cls.get_version_tags(repo, release_tag_regex)
 
-        valid_versions = list(filter(cls.valid_version, all_version_tags))
+        valid_versions = [v for v in all_version_tags if cls.valid_version(v)]
 
         if len(valid_versions) != len(all_version_tags):
             logger.warning(
@@ -67,24 +94,85 @@ class ReleaseResolver:
                 str(set(all_version_tags) - set(valid_versions)),
             )
 
-        return natsorted(valid_versions)[-1]
+        if not valid_versions:
+            raise cls.ReleaseResolverError(
+                f"No valid Git version tags found "
+                f"for {repo} (tag regex: {release_tag_regex!r})"
+            )
+
+        if not prerelease:
+            stable_versions = [
+                v for v in valid_versions if not cls.is_prerelease_tag(v)
+            ]
+            if stable_versions:
+                valid_versions = stable_versions
+            else:
+                logger.warning(
+                    "No stable Git version tags found for %s (tag regex: %r); falling back to prerelease",
+                    repo,
+                    release_tag_regex,
+                )
+
+        return str(natsorted(valid_versions, key=cls._version_sort_key)[-1])
 
     @classmethod
     def get_latest_release_tag(
-        cls, repo: str, release_tag_regex: Optional[str] = None
+        cls,
+        repo: str,
+        release_tag_regex: Optional[str] = None,
+        prerelease: bool = False,
     ) -> str:
-        response = urllib.request.urlopen(
+        with github_urlopen(
             f"https://api.github.com/repos/{repo}/releases"
-        )  # nosec
-        release_dicts = json.loads(response.read())
-        release_tags = [release_dict["tag_name"] for release_dict in release_dicts]
-        if release_tag_regex is not None:
-            release_tags = cls._filter_tags_by_regex(release_tags, release_tag_regex)
-        return natsorted(release_tags)[-1]
+        ) as response:
+            release_dicts = json.loads(response.read())
+
+        # Scope to the requested product before selecting its channel.
+        candidates = [
+            release for release in release_dicts
+            if not release.get("draft", False)
+            and (
+                release_tag_regex is None
+                or re.match(release_tag_regex, release["tag_name"])
+            )
+        ]
+        if not candidates:
+            raise cls.ReleaseResolverError(
+                f"No published release tags found "
+                f"for {repo} (tag regex: {release_tag_regex!r})"
+            )
+        if not prerelease:
+            stable_candidates = [
+                release for release in candidates
+                if not release.get("prerelease", False)
+                and not cls.is_prerelease_tag(release["tag_name"])
+            ]
+            if stable_candidates:
+                candidates = stable_candidates
+            else:
+                logger.warning(
+                    "No stable published release tags found for %s (tag regex: %r); falling back to prerelease",
+                    repo,
+                    release_tag_regex,
+                )
+        release_tags = [release["tag_name"] for release in candidates]
+        return str(natsorted(release_tags, key=cls._version_sort_key)[-1])
 
     @classmethod
     def _git_exists(cls) -> bool:
-        return distutils.spawn.find_executable("git") is not None
+        return shutil.which("git") is not None
+
+    @classmethod
+    def _release_tag_exists(cls, repo: str, tag: str) -> bool:
+        try:
+            with github_urlopen(
+                f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
+            ) as response:
+                return not json.loads(response.read()).get("draft", False)
+        except HTTPError as e:
+            if e.code == 404:
+                return False
+            raise
 
     @classmethod
     def resolve(
@@ -93,23 +181,33 @@ class ReleaseResolver:
         repo: str,
         release_tag_regex: Optional[str] = None,
         use_github_api: bool = False,
+        prerelease: bool = False,
     ) -> str:
         if asked_version == "latest":
             if use_github_api or not cls._git_exists():
-                return cls.get_latest_release_tag(repo, release_tag_regex)
-            else:
-                return cls.get_latest_git_version_tag(repo, release_tag_regex)
+                return cls.get_latest_release_tag(
+                    repo, release_tag_regex, prerelease=prerelease
+                )
+            return cls.get_latest_git_version_tag(
+                repo, release_tag_regex, prerelease=prerelease
+            )
 
-        else:
+        if cls._git_exists() and not use_github_api:
             versions = cls.get_version_tags(repo, release_tag_regex)
             if asked_version in versions:
-                tag = asked_version
+                return asked_version
+            if f"v{asked_version}" in versions:
+                return f"v{asked_version}"
+        else:
+            for candidate in (asked_version, f"v{asked_version}"):
+                if (
+                    release_tag_regex is not None
+                    and re.match(release_tag_regex, candidate) is None
+                ):
+                    continue
+                if cls._release_tag_exists(repo, candidate):
+                    return candidate
 
-            elif f"v{asked_version}" in versions:
-                tag = f"v{asked_version}"
-
-            else:
-                raise cls.ReleaseResolverError(
-                    f"Could not find a release for asked version: {asked_version}"
-                )
-        return tag
+        raise cls.ReleaseResolverError(
+            f"Could not find a release for asked version: {asked_version}"
+        )

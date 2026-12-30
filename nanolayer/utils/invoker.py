@@ -1,15 +1,15 @@
+import io
 import os
+import shutil
+import subprocess
 import sys
-from typing import Dict, Optional, Type
 
-import invoke
-
-sys.stdout.reconfigure(
-    encoding="utf-8"
-)  # some processes will print in utf-8 while original stdout accept only ascii, causing a "UnicodeEncodeError: 'ascii' codec can't encode characters" error
-sys.stderr.reconfigure(
-    encoding="utf-8"
-)  # some processes will print in utf-8 while original stdout accept only ascii, causing a "UnicodeEncodeError: 'ascii' codec can't encode characters" error
+# Some processes print UTF-8 while container stdout/stderr may default to ASCII,
+# causing UnicodeEncodeError without explicit UTF-8 reconfiguration.
+if isinstance(sys.stdout, io.TextIOWrapper):
+    sys.stdout.reconfigure(encoding="utf-8")
+if isinstance(sys.stderr, io.TextIOWrapper):
+    sys.stderr.reconfigure(encoding="utf-8")
 
 
 class Invoker:
@@ -18,8 +18,11 @@ class Invoker:
             self.command = command
             self.error = error
 
-        def __str__(self):
-            return f"The command '{self.command}' failed. error: {self.error}. see logs for details."
+        def __str__(self) -> str:
+            return (
+                f"The command '{self.command}' failed. "
+                f"error: {self.error}. see logs for details."
+            )
 
     @staticmethod
     def check_root_privileges() -> None:
@@ -31,33 +34,34 @@ class Invoker:
     def invoke(
         command: str,
         raise_on_failure: bool = True,
-        exception_class: Type["Invoker.InvokerException"] = InvokerException,
+        exception_class: type["Invoker.InvokerException"] = InvokerException,
         clean_history: bool = True,
-        envs: Optional[Dict[str, str]] = None,
+        envs: dict[str, str] | None = None,
     ) -> int:
         Invoker.check_root_privileges()
 
-        if envs is None:
-            envs = {}
+        env = os.environ.copy()
+        if envs is not None:
+            env.update(envs)
         if clean_history:
-            envs["HISTFILE"] = "/dev/null"
+            env["HISTFILE"] = "/dev/null"
 
-        if "DEBIAN_FRONTEND" not in envs:
-            envs["DEBIAN_FRONTEND"] = "noninteractive"
+        env.setdefault("DEBIAN_FRONTEND", "noninteractive")
 
-        response = invoke.run(
+        shell = shutil.which("bash") or "/bin/sh"
+
+        print(command, flush=True)
+        result = subprocess.run(
             command,
-            out_stream=sys.stdout,
-            err_stream=sys.stderr,
-            pty=True,
-            warn=True,
-            echo=True,
-            env=envs,
+            shell=True,
+            executable=shell,
+            env=env,
+            check=False,
         )
 
-        if raise_on_failure and not response.ok:
+        if raise_on_failure and result.returncode != 0:
             raise exception_class(
-                command=command, error=f"Return Code: {response.return_code}"
+                command=command, error=f"Return Code: {result.returncode}"
             )
 
-        return response.return_code
+        return result.returncode

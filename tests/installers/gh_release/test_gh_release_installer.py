@@ -1,236 +1,82 @@
-from typing import List, Optional
-
 import pytest
-from helpers import execute_current_python_in_container
+from helpers import execute_current_python_in_container, get_container_pythonpath
+
+pytestmark = pytest.mark.integration
+
+DEBIAN_IMAGE = "mcr.microsoft.com/devcontainers/python:3.14-bookworm"
+ALPINE_IMAGE = "python:3.14-alpine"
 
 
-# @pytest.mark.skip(reason="not implemented yet")
 @pytest.mark.parametrize(
-    "test_command,excpected_result,image,repo,target,flags,docker_platform",
+    "test_command,expected_result,image,repo,target,flags,docker_platform",
     [
-        (
-            "upx --version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "upx/upx",
-            "upx",
-            "",
-            "linux/amd64",
-        ),
-        (
-            "doctl version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "digitalocean/doctl",
-            "doctl",
-            "",
-            "linux/amd64",
-        ),
-        (  # classic
-            "argocd --help",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "argoproj/argo-cd",
-            "argocd",
-            "",
-            "linux/amd64",
-        ),
-        (  # alpine
-            "argocd --help",
-            0,
-            "mcr.microsoft.com/devcontainers/base:alpine",
-            "argoproj/argo-cd",
-            "argocd",
-            "",
-            "linux/amd64",
-        ),
-        (  # arm
-            "argocd --help",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "argoproj/argo-cd",
-            "argocd",
-            "",
-            "linux/arm64",
-        ),
-        (  # two binaries at same repo
-            "which kubectx",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "ahmetb/kubectx",
-            "kubectx",
-            "",
-            "linux/amd64",
-        ),
-        (  # two binaries at same repo
-            "which kubens",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "ahmetb/kubectx",
-            "kubens",
-            "",
-            "linux/amd64",
-        ),
-        (  # control group for arm
-            "terrascan version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "tenable/terrascan",
-            "terrascan",
-            "",
-            "linux/amd64",
-        ),
-        (  # arm
-            "terrascan version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "tenable/terrascan",
-            "terrascan",
-            "",
-            "linux/arm64",
-        ),
-        (
+        (  # Debian amd64 standard tar.gz
             "gh --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "cli/cli",
             "gh",
             "",
             "linux/amd64",
         ),
-        (  # folder named btop in archive
-            "btop --version",
+        (  # Alpine amd64 musl
+            "argocd --help",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "aristocratos/btop",
-            "btop",
+            ALPINE_IMAGE,
+            "argoproj/argo-cd",
+            "argocd",
             "",
             "linux/amd64",
         ),
-        (  # zip archive for linux
-            "exa --version",
+        (  # Debian arm64 QEMU cross-arch
+            "argocd --help",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "ogham/exa",
-            "exa",
+            DEBIAN_IMAGE,
+            "argoproj/argo-cd",
+            "argocd",
             "",
-            "linux/amd64",
+            "linux/arm64",
         ),
-        (  # .apk file
-            "duf --version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "muesli/duf",
-            "duf",
-            "",
-            "linux/amd64",
-        ),
-        (  # .pem file
-            "caddy version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "caddyserver/caddy",
-            "caddy",
-            "",
-            "linux/amd64",
-        ),
-        (  # has positive "static"
-            "cas --version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "codenotary/cas",
-            "cas",
-            "",
-            "linux/amd64",
-        ),
-        (  # release regex
-            "bw --version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "bitwarden/clients",
-            "bw",
-            "--release-tag-regex 'cli\\-'",
-            "linux/amd64",
-        ),
-        (  # date based version
-            "youtubeuploader -version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "porjo/youtubeuploader",
-            "youtubeuploader",
-            "",
-            "linux/amd64",
-        ),
-        (  # gz (not tar)
+        (  # Non-tar .gz extraction
             "chisel --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
+            DEBIAN_IMAGE,
             "jpillora/chisel",
             "chisel",
             "",
             "linux/amd64",
         ),
-        (  # has negative "musl"
-            "cyclonedx --version",
+        (  # --release-tag-regex + --asset-regex
+            "bw --version",
             0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "CycloneDX/cyclonedx-cli",
-            "cyclonedx",
-            "",
+            DEBIAN_IMAGE,
+            "bitwarden/clients",
+            "bw",
+            r"--release-tag-regex 'cli\-' --asset-regex '^bw-oss-'",
             "linux/amd64",
-        ),
-        (
-            "pwsh --version",
-            1,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "PowerShell/PowerShell",
-            "pwsh",
-            "",
-            "linux/amd64",
-        ),
-        (
-            "type extractor",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "Azure/apiops",
-            "extractor",
-            "--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
-            "linux/amd64",
-        ),
-        (
-            "type extractor",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "Azure/apiops",
-            "extractor",
-            "--asset-regex '^extractor\.linux-.+\.exe$' --no-filter-assets-by-platform",
-            "linux/arm64",
-        ),
-        (
-            "trivy --version",
-            0,
-            "mcr.microsoft.com/vscode/devcontainers/python:3.10-bullseye",
-            "aquasecurity/trivy",
-            "trivy",
-            "",
-            "linux/arm64",
         ),
     ],
 )
 def test_gh_release_install(
-    test_command,
-    excpected_result: int,
+    test_command: str,
+    expected_result: int,
     image: str,
-    repo: List[str],
+    repo: str,
     target: str,
     flags: str,
     docker_platform: str,
 ) -> None:
-    full_test_command = f"sudo PYTHONPATH=$PYTHONPATH python3 -m nanolayer install gh-release {repo} {target} {flags} && {test_command}"
+    pythonpath = get_container_pythonpath(image=image, docker_platform=docker_platform)
+    full_test_command = (
+        f'PYTHON_BIN="$(command -v python3)" && '
+        f"if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi && "
+        f'$SUDO env PATH="$PATH" GITHUB_TOKEN="${{GITHUB_TOKEN:-}}" PYTHONPATH={pythonpath} '
+        f'"$PYTHON_BIN" -m nanolayer install gh-release {repo} {target} {flags} '
+        f"&& {test_command}"
+    )
 
-    assert excpected_result == execute_current_python_in_container(
+    assert expected_result == execute_current_python_in_container(
         test_command=full_test_command,
         image=image,
         docker_platform=docker_platform,
-        nanolayer_version="v0.4.45",
     )

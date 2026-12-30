@@ -1,0 +1,209 @@
+name: Online Reference Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Reference stage from next-steps.md to run"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - stage-0-1-static-and-unit
+          - stage-2-packaging
+          - stage-3-integration
+          - stage-4-binary
+
+permissions:
+  contents: read
+
+jobs:
+  stage-0-1-static-and-unit:
+    name: "Stage 0 & 1: Setup, Static Gates & Unit Tests"
+    if: ${{ github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'stage-0-1-static-and-unit' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: "Stage 0: Install dev dependencies"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: "Stage 0: Run lint and static type checks"
+        run: |
+          ruff check nanolayer tests
+          mypy nanolayer tests
+
+      - name: "Stage 1: Run offline unit test suite"
+        run: |
+          python -m pytest -m "not (integration or packaging or binary)" -v
+
+  stage-2-packaging:
+    name: "Stage 2: Packaging Sanity Check"
+    if: ${{ github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'stage-2-packaging' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: "Stage 2: Verify wheel build and CLI entry point installation"
+        run: |
+          python -m pytest -m packaging -v tests/test_packaging.py
+
+  stage-3-installers:
+    name: "Stage 3: Live Integration (${{ matrix.suite }})"
+    if: ${{ github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'stage-3-integration' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - apk
+          - apt
+          - apt_get
+          - aptitude
+          - gh_release
+          - devcontainer_feature
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install latest devcontainer CLI
+        run: npm install -g @devcontainers/cli
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade build setuptools wheel setuptools-scm
+          python -m pip install -e ".[dev]"
+
+      - name: "Stage 3.1: apk (Alpine amd64 -> Alpine arm64)"
+        if: ${{ matrix.suite == 'apk' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m integration -v tests/installers/apk -k "amd64"
+          python -m pytest -m integration -v tests/installers/apk -k "arm64"
+
+      - name: "Stage 3.2: apt (Debian amd64)"
+        if: ${{ matrix.suite == 'apt' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m integration -v tests/installers/apt
+
+      - name: "Stage 3.3: apt_get (Debian amd64 -> Ubuntu PPA -> Debian arm64 -> rollback)"
+        if: ${{ matrix.suite == 'apt_get' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m integration -v tests/installers/apt_get -k "bookworm and amd64"
+          python -m pytest -m integration -v tests/installers/apt_get -k "ubuntu"
+          python -m pytest -m integration -v tests/installers/apt_get -k "arm64"
+          python -m pytest -m integration -v tests/installers/apt_get -k "rollback"
+
+      - name: "Stage 3.4: aptitude (Debian amd64)"
+        if: ${{ matrix.suite == 'aptitude' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m integration -v tests/installers/aptitude
+
+      - name: "Stage 3.5: gh_release (one release pattern at a time)"
+        if: ${{ matrix.suite == 'gh_release' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m integration -v tests/installers/gh_release -k "cli/cli"
+          python -m pytest -m integration -v tests/installers/gh_release -k "chisel"
+          python -m pytest -m integration -v tests/installers/gh_release -k "bitwarden"
+          python -m pytest -m integration -v tests/installers/gh_release -k "alpine"
+          python -m pytest -m integration -v tests/installers/gh_release -k "arm64"
+
+      - name: "Stage 3.6: devcontainer_feature (Debian amd64 OCI feature)"
+        if: ${{ matrix.suite == 'devcontainer_feature' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m integration -v tests/installers/devcontainer_feature
+
+  stage-3-oci-registry:
+    name: "Stage 3.7: Live OCI Registry & GitHub Auth Check"
+    if: ${{ github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'stage-3-integration' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: "Stage 3.7: Run live OCI registry and GitHub auth tests"
+        run: |
+          python -m pytest -m integration -v tests/utils
+
+  stage-4-binary:
+    name: "Stage 4: Standalone Binary Build & Smoke Test"
+    if: ${{ github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'stage-4-binary' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: "Stage 4: Build standalone binary and run bare-container smoke test"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CONTAINER_IMAGE=python:3.14-slim-bookworm BINARY_NAME=nanolayer bash scripts/build_binary.sh
+          NANOLAYER_BINARY="$PWD/dist/nanolayer" python -m pytest -m binary -s -v tests/test_binary_smoke.py

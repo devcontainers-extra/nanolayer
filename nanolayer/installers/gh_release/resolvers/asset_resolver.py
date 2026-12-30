@@ -1,33 +1,65 @@
 import json
 import logging
+import platform
 import re
-import urllib
-from copy import deepcopy
+from collections.abc import Callable
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.error import HTTPError
 
-from pydantic import BaseModel, Extra
+from pydantic import BaseModel, ConfigDict
 
+from nanolayer.utils.github import github_urlopen
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
 logger = logging.getLogger(__name__)
 
 
 class AssetResolver:
+    # Match filename tokens, not substrings of tool names or version numbers.
     ARCH_REGEX_MAP = {
-        LinuxInformationDesk.Architecture.ARMV5: r"([Aa][Rr][Mm]v5)",
-        LinuxInformationDesk.Architecture.ARMV6: r"([Aa][Rr][Mm]v6)",
-        LinuxInformationDesk.Architecture.ARMV7: r"([Aa][Rr][Mm]v7)",
-        LinuxInformationDesk.Architecture.ARMHF: r"([Aa][Rr][Mm]hf)",
-        LinuxInformationDesk.Architecture.I386: r"(i386|\-386|_386)",
-        LinuxInformationDesk.Architecture.I686: r"(i686|\-686|_686)",
-        LinuxInformationDesk.Architecture.ARM32: r"([Aa]rm32|ARM32)",
-        LinuxInformationDesk.Architecture.ARM64: r"([Aa]rm64|ARM64)",
-        LinuxInformationDesk.Architecture.S390: r"(s390x|s390)",
-        LinuxInformationDesk.Architecture.PPC64: r"(\-ppc|ppc64|PPC64|_ppc)",
-        LinuxInformationDesk.Architecture.x86_64: r"([Aa]md64|\-x64|x64|x86[_-]64)",
+        LinuxInformationDesk.Architecture.ARMV5: r"armv5(?:te)?",
+        LinuxInformationDesk.Architecture.ARMV6: r"armv6(?:hf|l)?",
+        LinuxInformationDesk.Architecture.ARMV7: r"armv7(?:hf|l)?",
+        LinuxInformationDesk.Architecture.ARMHF: r"armhf",
+        LinuxInformationDesk.Architecture.I386: r"i?386|x86[_-]32|x86(?![_-]64)",
+        LinuxInformationDesk.Architecture.I686: r"i?686",
+        LinuxInformationDesk.Architecture.ARM32: r"arm32|armel|armeb|armv8l",
+        LinuxInformationDesk.Architecture.ARM64: r"arm[_-]?64|aarch[_-]?64",
+        LinuxInformationDesk.Architecture.S390: r"s390x?|s390[_-]?64",
+        LinuxInformationDesk.Architecture.PPC64: r"ppc|ppc(?:le)?[_-]?64(?:le)?|powerpc(?:64)?(?:le)?",
+        LinuxInformationDesk.Architecture.RISCV64: r"riscv(?:64(?:gc)?)?",
+        LinuxInformationDesk.Architecture.LOONGARCH64: r"loongarch64|loong64",
+        LinuxInformationDesk.Architecture.MIPS: r"mips(?:64)?(?:el)?",
+        LinuxInformationDesk.Architecture.SPARC: r"sparc(?:64)?",
+        LinuxInformationDesk.Architecture.x86_64: r"amd64|x64|x86[_-]64",
     }
+    GENERIC_ARM = r"arm(?![_-]64)|(?:gnu|musl)?eabi(?:hf)?"
+    GLIBC = r"gnu(?:eabi(?:hf)?|abi64|abin32)?|glibc(?:\d+)?"
+    MUSL = r"musl(?:eabi(?:hf)?)?"
+    ARCHIVE_SUFFIX = re.compile(
+        r"(?i)(?:\.tar\.(?:gz|bz2|xz|zst)|\.(?:tar|tgz|tbz2|txz|zip|gz|bz2|xz|zst))$"
+    )
+    FORMAT_PREFERENCE_ORDER = (
+        ".tar.gz",
+        ".tgz",
+        ".zip",
+        ".tar.xz",
+        ".txz",
+        ".tar.bz2",
+        ".tbz2",
+        ".tar",
+        ".gz",
+        ".bz2",
+        ".xz",
+        "",
+        ".tar.zst",
+        ".zst",
+    )
+
+    VARIANT_SUFFIX = re.compile(
+        r"(?i)[_.-](?:baseline|profile|profiling|fips|standard)(?=[_.-]|$)"
+    )
 
     class PlatformType(Enum):
         WINDOWS = "WINDOWS"
@@ -45,28 +77,28 @@ class AssetResolver:
         MACCATALYST = "MACCATALYST"
 
     BITNESS_REGEX_MAP = {
-        LinuxInformationDesk.Bitness.B32BIT: r"(32[Bb]it|32\-[Bb]it)",
-        LinuxInformationDesk.Bitness.B64BIT: r"(64[Bb]it|64\-[Bb]it)",
+        LinuxInformationDesk.Bitness.B32BIT: r"32[-_]?bit",
+        LinuxInformationDesk.Bitness.B64BIT: r"64[-_]?bit",
     }
 
     PLATFORM_REGEX_MAP = {
-        PlatformType.WINDOWS: r"(windows|Windows|WINDOWS|win32|\-win\-|\.msi$|.msixbundle$|\.exe$)",
-        PlatformType.LINUX: r"([Ll]inux)",
-        PlatformType.ANDROID: r"([Aa]ndroid)",
-        PlatformType.OSX: r"([Mm]ac[Oo][Ss]|[Mm]ac\-[Oo][Ss]|\-osx\-|_osx_|[Dd]arwin|\.dmg)",
-        PlatformType.ILLUMOS: r"([Ii]llumos|[Oo]mni[oO][sS]|[Oo]pen[Ii]ndiana|[Tt]ribblix)",
+        PlatformType.WINDOWS: r"windows|win(?:32|64)?|msi|msixbundle|exe",
+        PlatformType.LINUX: r"linux(?:32|64)?",
+        PlatformType.ANDROID: r"android|androideabi",
+        PlatformType.OSX: r"mac[_-]?os|osx(?:32|64)?|darwin|dmg",
+        PlatformType.IOS: r"ios",
+        PlatformType.TVOS: r"tvos",
+        PlatformType.MACCATALYST: r"maccatalyst",
+        PlatformType.ILLUMOS: r"illumos|omnios|openindiana|tribblix",
+        PlatformType.SOLARIS: r"solaris|sunos",
+        PlatformType.FREEBSD: r"freebsd",
+        PlatformType.NETBSD: r"netbsd|openbsd|dragonfly",
+        PlatformType.WASI: r"wasi",
     }
-
-    DISTRO_REGEX_MAP = {
-        enum: f"(?i)({enum.value})" for enum in LinuxInformationDesk.LinuxReleaseID
-    }
-    DISTRO_REGEX_MAP[
-        LinuxInformationDesk.LinuxReleaseID.alpine
-    ] = r"(?i)(alpine|musl)"  # adding musl to alpine "tells"
 
     MISC_REGEX_MAP = {
         "packages": r"(\.deb|\.rpm|\.pkg|\.apk|\.[Aa]ppImage|\.snap)",
-        "checksums": r"(\.sig$|\.text$|\.txt$|[Cc]hecksums|sha256|sha512|\.sha1$|\.md5$)",
+        "checksums/signatures": r"(\.(?:sig|gpgsig)$|\.text$|\.txt$|[Cc]hecksums|sha256|sha512|\.sha1$|\.md5$)",
         "certificates": r"(\.pub$|\.pem$|\.crt$|\.asc$|pivkey|pkcs11key)",
         "metadata": r"(\.json$|\.sbom$|\.blockmap$)",
     }
@@ -78,254 +110,231 @@ class AssetResolver:
         pass
 
     class ReleaseAsset(BaseModel):
-        class Config:
-            extra = Extra.ignore
+        model_config = ConfigDict(extra="ignore")
 
         name: str
         browser_download_url: str
-        label: Optional[str] = None
+        label: str | None = None
         size: int
 
-    class FindAllRegexFilter:
-        def __init__(
-            self, name: str, regex: str, negative: bool, verbose: bool = True
-        ) -> None:
-            self.name = name
-            self.regex = regex
-            self.negative = negative
-            self.verbose = verbose
-
-        def __call__(self, asset: "AssetResolver.ReleaseAsset") -> bool:
-            matches = len(re.findall(self.regex, asset.name))
-            result = matches > 0 if not self.negative else matches == 0
-            if self.verbose and not result:
-                print(
-                    f"'{asset.name}' filtered by '{self.regex}' {'(negative)' if self.negative else ''}"
-                )
-            return result
-
-    class MatchRegexFilter:
-        def __init__(
-            self, name: str, regex: str, negative: bool, verbose: bool = True
-        ) -> None:
-            self.name = name
-            self.regex = regex
-            self.negative = negative
-            self.verbose = verbose
-
-        def __call__(self, asset: "AssetResolver.ReleaseAsset") -> bool:
-            match = re.match(self.regex, asset.name)
-            result = match is not None if not self.negative else match is None
-            if self.verbose and not result:
-                print(
-                    f"'{asset.name}' filtered by '{self.regex}' {'(negative)' if self.negative else ''}"
-                )
-            return result
-
     @classmethod
-    def _get_release_dict(cls, repo: str, tag: str) -> Dict[str, Any]:
+    def _get_release_dict(cls, repo: str, tag: str) -> dict[str, Any]:
         try:
-            response = urllib.request.urlopen(
+            with github_urlopen(
                 f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
-            )  # nosec
+            ) as response:
+                return json.loads(response.read())
         except HTTPError as e:
             if e.code == 404:
                 raise cls.NoReleaseError(
                     f"no release exists for repo:{repo} and tag: {tag}"
                 ) from e
-            raise e
-        return json.loads(response.read())
+            raise
 
     @classmethod
     def _get_release_assets(
-        cls, repo: str, release_version: str
-    ) -> List["AssetResolver.ReleaseAsset"]:
+        cls, repo: str, release_version: str, *, stable_only: bool = False
+    ) -> list["AssetResolver.ReleaseAsset"]:
         release_dict = cls._get_release_dict(repo=repo, tag=release_version)
-        return [cls.ReleaseAsset.parse_obj(asset) for asset in release_dict["assets"]]
+        # A Git tag does not reveal GitHub release state. Recheck metadata
+        # here so the installer can retry via the Releases API if necessary.
+        if release_dict.get("draft", False) or (
+            stable_only and release_dict.get("prerelease", False)
+        ):
+            raise cls.NoReleaseError(
+                f"No eligible published release for {repo} tag {release_version!r}"
+            )
+        return [
+            cls.ReleaseAsset.model_validate(asset) for asset in release_dict["assets"]
+        ]
+
+    @staticmethod
+    def _has_token(pattern: str, name: str) -> bool:
+        return re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", name, re.I) is not None
+
+    @classmethod
+    def _architectures(
+        cls, name: str
+    ) -> set[LinuxInformationDesk.Architecture]:
+        markers = {
+            arch for arch, regex in cls.ARCH_REGEX_MAP.items()
+            if cls._has_token(regex, name)
+        }
+        if cls._has_token(cls.GENERIC_ARM, name) and markers.isdisjoint({
+            LinuxInformationDesk.Architecture.ARMV5,
+            LinuxInformationDesk.Architecture.ARMV6,
+            LinuxInformationDesk.Architecture.ARMV7,
+            LinuxInformationDesk.Architecture.ARMHF,
+            LinuxInformationDesk.Architecture.ARM32,
+        }):
+            # Bare arm / EABI is not evidence of ARM64.
+            markers.add(LinuxInformationDesk.Architecture.ARM32)
+        return markers
+
+    @staticmethod
+    def _target_abi(
+        distro: LinuxInformationDesk.LinuxReleaseID | None,
+        distro_like: LinuxInformationDesk.LinuxReleaseID | None,
+    ) -> str:
+        if LinuxInformationDesk.LinuxReleaseID.alpine in (distro, distro_like):
+            return "musl"
+        libc = platform.libc_ver()[0].lower()
+        if libc in {"glibc", "musl"}:
+            return libc
+        if distro is not None or distro_like is not None:
+            return "glibc"
+        return "unknown ABI"
 
     @classmethod
     def resolve(
         cls,
         repo: str,
         release_version: str,
-        binary_names: List[str],
-        asset_regex: Optional[str] = None,
+        binary_names: list[str],
+        asset_regex: str | None = None,
         filter_assets_by_architecture: bool = True,
         filter_assets_by_platform: bool = True,
         filter_assets_by_misc: bool = True,
         filter_assets_by_bitness: bool = True,
+        *,
+        stable_only: bool = False,
     ) -> "AssetResolver.ReleaseAsset":
         arch = LinuxInformationDesk.get_architecture()
-
-        assets = cls._get_release_assets(repo=repo, release_version=release_version)
-
+        bitness = LinuxInformationDesk.get_bitness()
+        try:
+            distro = LinuxInformationDesk.get_release_id()
+            distro_like = LinuxInformationDesk.get_release_id(id_like=True)
+        except (FileNotFoundError, KeyError):
+            distro = distro_like = None
+        abi = cls._target_abi(distro, distro_like)
+        distro_name = distro.value if distro else "unknown distro"
+        target = f"Linux/{arch.value}/{bitness.value}/{distro_name}/{abi}"
+        context = f"{repo} tag {release_version!r} on {target}"
+        assets = cls._get_release_assets(repo, release_version, stable_only=stable_only)
         if asset_regex is not None:
-            assets = list(
-                filter(
-                    cls.FindAllRegexFilter(
-                        name="user asset regex", regex=asset_regex, negative=False
-                    ),
-                    assets,
-                )
-            )
-            if len(assets) == 1:
-                return assets[0]
-
-            if len(assets) == 0:
+            regex = re.compile(asset_regex)
+            assets = [asset for asset in assets if regex.search(asset.name)]
+            if not assets:
                 raise cls.AssetResolverError(
-                    f"no matches found for asset regex: {asset_regex}"
+                    f"No matches found for --asset-regex {asset_regex!r}: {context}"
                 )
 
-            logger.warning(
-                "asset regex: %s has filtered assets down to %s candidates: %s. Proceding to builtin filters",
-                asset_regex,
-                len(assets),
-                str([asset.name for asset in assets]),
-            )
+        # Compatibility checks are mandatory unless that category was disabled.
+        compatible = []
+        rejected = []
+        for asset in assets:
+            name = asset.name
+            reason = None
+            if filter_assets_by_architecture and (
+                cls._architectures(name) - {arch}
+            ):
+                reason = "incompatible architecture"
+            elif filter_assets_by_platform and any(
+                cls._has_token(pattern, name)
+                for os_type, pattern in cls.PLATFORM_REGEX_MAP.items()
+                if os_type != cls.PlatformType.LINUX
+            ):
+                reason = "incompatible platform"
+            elif (
+                filter_assets_by_platform and abi == "musl"
+                and cls._has_token(cls.GLIBC, name)
+            ):
+                reason = "GNU/glibc ABI is incompatible with musl"
+            elif filter_assets_by_bitness and any(
+                cls._has_token(pattern, name)
+                for width, pattern in cls.BITNESS_REGEX_MAP.items()
+                if width != bitness
+            ):
+                reason = "incompatible bitness"
+            elif filter_assets_by_misc:
+                for kind, pattern in cls.MISC_REGEX_MAP.items():
+                    if re.search(pattern, name, re.I):
+                        reason = f"non-payload ({kind})"
+                        break
+            if reason is None:
+                compatible.append(asset)
+            else:
+                rejected.append(f"{name!r}: {reason}")
+                logger.debug("Rejected %s: %s", name, reason)
+        if not compatible:
+            details = "; ".join(sorted(rejected)) or "release has no assets"
+            raise cls.AssetResolverError(f"No matches found: {context}. {details}")
+        assets = compatible
+
+        # Match requested names together, never sequentially by CLI argument order.
+        # Longer literals precede shorter ones at the same position; finditer also
+        # avoids counting 'buf' inside the matched name 'protoc-gen-buf-lint'.
+        names = sorted(
+            {name.lower() for name in binary_names if name}, key=lambda n: (-len(n), n)
+        )
+        if names:
+            alternatives = "|".join(map(re.escape, names))
+            component = re.compile(rf"(?<![a-z0-9])(?:{alternatives})(?![a-z0-9])", re.I)
+            hits = [
+                {match[0].lower() for match in component.finditer(asset.name)}
+                for asset in assets
+            ]
+            observed = set().union(*hits)
+            if observed:
+                matching = [asset for asset, found in zip(assets, hits) if found == observed]
+                if not matching:
+                    candidates = sorted(
+                        asset.name for asset, found in zip(assets, hits) if found
+                    )
+                    raise cls.AssetResolverError(
+                        f"Separate assets for requested binaries {sorted(observed)}: {context}. "
+                        f"Candidates: {candidates}. Install the tools separately or use "
+                        "--asset-regex to select a verified shared archive."
+                    )
+                assets = matching
+
+        # Preferences can narrow compatible candidates, never revive rejected ones.
+        def prefer(predicate: Callable[[str], bool]) -> None:
+            nonlocal assets
+            assets = [asset for asset in assets if predicate(asset.name)] or assets
 
         if filter_assets_by_architecture:
-            # add all non-valid architecture as a negative filters
-            bad_architecture_regexes = deepcopy(cls.ARCH_REGEX_MAP)
-            bad_architecture_regexes.pop(arch)
-            negative_architecture_filters = [
-                cls.FindAllRegexFilter(name=name.value, regex=regex, negative=True)
-                for name, regex in bad_architecture_regexes.items()
-            ]
-        else:
-            negative_architecture_filters = []
-
-        if filter_assets_by_misc:
-            # add misc files like checksums and packages as negative filters
-            negative_misc_filters = [
-                cls.FindAllRegexFilter(name=name, regex=regex, negative=True)
-                for name, regex in cls.MISC_REGEX_MAP.items()
-            ]
-        else:
-            negative_misc_filters = []
-
+            prefer(lambda name: arch in cls._architectures(name))
         if filter_assets_by_platform:
-            # add all non-valid platforms as a negative filters
-            bad_platform_regexes = deepcopy(cls.PLATFORM_REGEX_MAP)
-            bad_platform_regexes.pop(cls.PlatformType.LINUX)
-            negative_platform_filters = [
-                cls.FindAllRegexFilter(name=name.value, regex=regex, negative=True)
-                for name, regex in bad_platform_regexes.items()
-            ]
-        else:
-            negative_platform_filters = []
+            prefer(lambda name: cls._has_token(
+                cls.PLATFORM_REGEX_MAP[cls.PlatformType.LINUX], name
+            ))
+            if abi == "musl":
+                prefer(lambda name: cls._has_token(cls.MUSL + "|alpine", name))
+            elif abi == "glibc":
+                prefer(lambda name: cls._has_token(cls.GLIBC, name))
+                # A musl label does not prove a dynamic musl requirement (e.g.
+                # static builds). Keep it eligible, but prefer a neutral name.
+                prefer(lambda name: not cls._has_token(cls.MUSL + "|alpine", name))
+            for distro_hint in (distro, distro_like):
+                if distro_hint is not None:
+                    hint = distro_hint.value
 
-        if filter_assets_by_bitness:
-            # add all non-current bitness as a negative filters
-            bad_bitness_regexes = deepcopy(cls.BITNESS_REGEX_MAP)
-            bad_bitness_regexes.pop(LinuxInformationDesk.get_bitness())
-            negative_bitness_filters = [
-                cls.FindAllRegexFilter(name=name.value, regex=regex, negative=True)
-                for name, regex in bad_bitness_regexes.items()
-            ]
-        else:
-            bad_bitness_regexes = []
+                    def _matches_distro(name: str, expected: str = hint) -> bool:
+                        return cls._has_token(expected, name)
 
-        # One filter to rule them all
-        assets = filter(
-            lambda asset: all(
-                f(asset)
-                for f in (
-                    negative_architecture_filters
-                    + negative_misc_filters
-                    + negative_platform_filters
-                    + negative_bitness_filters
-                )
-            ),
-            assets,
-        )
-
-        # actually run the filters...
-        assets = list(assets)
-
-        if len(assets) == 1:
-            return assets[0]
-
-        elif len(assets) == 0:
-            raise cls.AssetResolverError("No matches found")
-
-        # positive filters are being run one by one, because we want to discard those
-        # who filter out all of the remaining.
-
-        positive_filters = [
-            cls.FindAllRegexFilter(
-                name=f"contains binary name: {binary_name} ",
-                regex=f".*{binary_name}.*",
-                negative=False,
-            )
-            for binary_name in binary_names
-        ] + [
-            cls.FindAllRegexFilter(
-                name=arch.value, regex=cls.ARCH_REGEX_MAP[arch], negative=False
-            ),
-            cls.FindAllRegexFilter(
-                name=cls.PlatformType.LINUX.value,
-                regex=cls.PLATFORM_REGEX_MAP[cls.PlatformType.LINUX],
-                negative=False,
-            ),
-            cls.FindAllRegexFilter(
-                name="prefer own distro",  # prefer own exact distro
-                regex=cls.DISTRO_REGEX_MAP[LinuxInformationDesk.get_release_id()],
-                negative=False,
-            ),
-            cls.FindAllRegexFilter(
-                name="prefer static",  # less dynamic linking, more portability
-                regex=".*static.*",
-                negative=False,
-            ),
-            cls.FindAllRegexFilter(
-                name="prefer own distro-like",  # prefer own distro like
-                regex=cls.DISTRO_REGEX_MAP[
-                    LinuxInformationDesk.get_release_id(id_like=True)
-                ],
-                negative=False,
-            ),
-        ]
-
-        # if arm64 - accept also simple "arm/ARM" mentions
-        if arch == LinuxInformationDesk.Architecture.ARM64:
-            positive_filters += [
-                cls.FindAllRegexFilter(
-                    name="prefer own distro-like",  # prefer own distro like
-                    regex=r"\-ARM\-?|\-arm\-",
-                    negative=False,
-                )
-            ]
-
-        bad_distros_regexes = {
-            key: val
-            for key, val in cls.DISTRO_REGEX_MAP.items()
-            if key
-            not in (
-                LinuxInformationDesk.get_release_id(),
-                LinuxInformationDesk.get_release_id(id_like=True),
-            )
-        }
-        for bad_distro_id, bad_distro_regex in bad_distros_regexes.items():
-            positive_filters.append(
-                cls.FindAllRegexFilter(
-                    name=f"prefer non {bad_distro_id}",  # prefer own distro like
-                    regex=bad_distro_regex,
-                    negative=True,
-                )
-            )
-
-        for positive_filter in positive_filters:
-            filtered_assets = list(filter(positive_filter, assets))
-
-            if len(filtered_assets) == 0:
-                # filter is too aggressive. ignoring it
-                continue
-            else:
-                assets = filtered_assets
+                    prefer(_matches_distro)
 
         if len(assets) > 1:
-            raise cls.AssetResolverError(
-                f"Too many matches found: {str([asset.name for asset in assets])}"
-            )
+            candidates = sorted(asset.name for asset in assets)
+            stems = {cls.ARCHIVE_SUFFIX.sub("", name) for name in candidates}
+            if len(stems) == 1 and len(set(candidates)) > 1:
+                def format_rank(asset: "AssetResolver.ReleaseAsset") -> tuple[int, str]:
+                    match = cls.ARCHIVE_SUFFIX.search(asset.name)
+                    suffix = match.group(0).lower() if match else ""
+                    try:
+                        rank = cls.FORMAT_PREFERENCE_ORDER.index(suffix)
+                    except ValueError:
+                        rank = len(cls.FORMAT_PREFERENCE_ORDER)
+                    return (rank, asset.name)
 
+                return min(assets, key=format_rank)
+            if len(stems) > 1 and len({cls.VARIANT_SUFFIX.sub("", stem) for stem in stems}) == 1:
+                tie = "variant tie"
+            else:
+                tie = "unresolved component or variant tie"
+            raise cls.AssetResolverError(
+                f"Too many matches found ({tie}): {context}. Surviving assets: "
+                f"{candidates}. Use --asset-regex to name the intended compatible asset."
+            )
         return assets[0]

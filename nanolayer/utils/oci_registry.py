@@ -4,12 +4,14 @@ import json
 import re
 import tarfile
 import tempfile
-import urllib
+import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
+
+from nanolayer.utils.http import urlopen_with_retry
 
 
 class OCIRegistry:
@@ -34,15 +36,15 @@ class OCIRegistry:
         scope: str
 
     class ParsedOCIRef(BaseModel):
-        _id: str
         version: str
         owner: str
         namespace: str
         registry: str
         resource: str
         path: str
+        _id: str = PrivateAttr(default="")
 
-    WWW_AUTHENTICATE_REGEX = r'.*[Ww]ww-[Aa]uthenticate:\sBearer\srealm="([\w:/\.]+)",service="([\w:/\.]+)",scope="([\w:/\-,]+)".*'
+    WWW_AUTHENTICATE_REGEX = r'.*www-authenticate:\s+bearer\s+realm="([\w:/\.\-]+)",\s*service="([\w:/\.\-]+)",\s*scope="([\w:/\.\-,]+)".*'
 
     @staticmethod
     def parse_oci(oci_input: str) -> "OCIRegistry.ParsedOCIRef":
@@ -70,8 +72,7 @@ class OCIRegistry:
         namespace = "/".join(split_on_slash[1:-1])
         path = f"{namespace}/{_id}"
 
-        return OCIRegistry.ParsedOCIRef(
-            _id=_id,
+        parsed = OCIRegistry.ParsedOCIRef(
             version=version,
             owner=owner,
             namespace=namespace,
@@ -79,10 +80,12 @@ class OCIRegistry:
             resource=resource,
             path=path,
         )
+        parsed._id = _id
+        return parsed
 
     @staticmethod
     def _parse_www_authenticate(
-        response_headers: Union[str, List[str], Dict[str, str]]
+        response_headers: str | list[str] | dict[str, str],
     ) -> WWWAthenticate:
         if isinstance(response_headers, str):
             response_headers = response_headers.splitlines()
@@ -93,7 +96,7 @@ class OCIRegistry:
             ]
 
         for line in response_headers:
-            result = re.match(OCIRegistry.WWW_AUTHENTICATE_REGEX, line)
+            result = re.match(OCIRegistry.WWW_AUTHENTICATE_REGEX, line, re.IGNORECASE)
             if result is None:
                 continue
             return OCIRegistry.WWWAthenticate(
@@ -108,40 +111,39 @@ class OCIRegistry:
         www_authenticate = OCIRegistry._parse_www_authenticate(raw_response_header)
 
         token_request_link = f"{www_authenticate.realm}?service={www_authenticate.service}&scope={www_authenticate.scope}"
-        if not token_request_link.startswith("http"):
-            raise ValueError("only http/https links are permited")
+        if not token_request_link.startswith(("http://", "https://")):
+            raise ValueError("only http/https links are permitted")
 
-        response = urllib.request.urlopen(token_request_link)  # nosec
-        token = json.loads(response.read())["token"]
-        return token
+        with urlopen_with_retry(token_request_link) as response:
+            token = json.loads(response.read())["token"]
+        return str(token)
 
     @staticmethod
     def _attempt_request(
-        url: str, headers: Optional[Dict[str, str]] = None
+        url: str, headers: dict[str, str] | None = None
     ) -> http.client.HTTPResponse:
-        if not url.startswith("http"):
-            raise ValueError("only http/https links are permited")
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("only http/https links are permitted")
 
-        if headers is None:
-            headers = {}
+        req_headers = dict(headers) if headers is not None else {}
+        req_headers.setdefault("User-Agent", "nanolayer")
 
-        if "User-Agent" not in headers:
-            headers["User-Agent"] = "nanolayer"
-
-        request = urllib.request.Request(url=url, headers=headers)
+        request = urllib.request.Request(url=url, headers=req_headers)
 
         try:
-            response = urllib.request.urlopen(request)  # nosec
-            return response
-
+            return urlopen_with_retry(request)
         except urllib.error.HTTPError as e:
-            token = OCIRegistry._generate_token(e.headers.as_string())
+            if e.code != 401:
+                raise
+            raw_headers = e.headers.as_string()
+            e.close()
+            token = OCIRegistry._generate_token(raw_headers)
             request.add_header("Authorization", f"Bearer {token}")
-            return urllib.request.urlopen(request)  # nosec
+            return urlopen_with_retry(request)
 
     @staticmethod
     def download_layer(
-        oci_input: str, layer_num: int, output_file: Union[str, Path]
+        oci_input: str, layer_num: int, output_file: str | Path
     ) -> None:
         if isinstance(output_file, str):
             output_file = Path(output_file)
@@ -160,7 +162,7 @@ class OCIRegistry:
 
     @staticmethod
     def download_and_extract_layer(
-        oci_input: str, output_dir: Union[str, Path], layer_num: int
+        oci_input: str, output_dir: str | Path, layer_num: int
     ) -> None:
         if isinstance(output_dir, str):
             output_dir = Path(output_dir)
@@ -179,21 +181,23 @@ class OCIRegistry:
                 oci_input=oci_input, layer_num=layer_num, output_file=layer_file
             )
             with tarfile.open(layer_file, "r") as tar:
-                tar.extractall(output_dir)
+                tar.extractall(output_dir, filter="tar")
 
     @staticmethod
-    def get_manifest(oci_input: str) -> Dict[str, Any]:
+    def get_manifest(oci_input: str) -> dict[str, Any]:
         parsed_oci = OCIRegistry.parse_oci(oci_input=oci_input)
         url = f"https://{parsed_oci.registry}/v2/{parsed_oci.path}/manifests/{parsed_oci.version}"
-        response = OCIRegistry._attempt_request(url, headers=OCIRegistry.ACCEPT_HEADER)
-        return json.loads(response.read().decode())
+        with OCIRegistry._attempt_request(
+            url, headers=OCIRegistry.ACCEPT_HEADER
+        ) as response:
+            return json.loads(response.read().decode())
 
     @staticmethod
     def get_blob(oci_input: str, digest: str) -> bytes:
         parsed_oci = OCIRegistry.parse_oci(oci_input=oci_input)
         url = f"https://{parsed_oci.registry}/v2/{parsed_oci.path}/blobs/{digest}"
-        response = OCIRegistry._attempt_request(url)
-        blob = response.read()
+        with OCIRegistry._attempt_request(url) as response:
+            blob = response.read()
 
         calculated_digest = f"sha256:{hashlib.sha256(blob).hexdigest()}"
         if not calculated_digest == digest:

@@ -2,6 +2,18 @@ name: Tests
 
 on:
   workflow_dispatch:
+    inputs:
+      stage:
+        description: "Test stage to run"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - lint-unit
+          - packaging-registry
+          - integration
+          - binary
   pull_request:
   push:
     branches:
@@ -10,72 +22,180 @@ on:
 jobs:
   changes:
     runs-on: ubuntu-latest
-    # # Required permissions
-    # permissions:
-    #   pull-requests: read
-    # # Set job outputs to values from filter step
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       relevant_files: ${{ steps.filter.outputs.relevant_files }}
+      packaging_files: ${{ steps.filter.outputs.packaging_files }}
     steps:
-    - uses: actions/checkout@v3
-    - uses: dorny/paths-filter@v2
-      id: filter
-      with:
-        filters: |
-          relevant_files:
-            - 'nanolayer/**'
-            - 'tests/**'
-            - '.github/workflows/run-tests.yaml'
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            relevant_files:
+              - 'nanolayer/**'
+              - 'tests/**'
+              - 'scripts/**'
+              - '.github/workflows/run-tests.yaml'
+              - 'pyproject.toml'
+            packaging_files:
+              - 'nanolayer/__main__.py'
+              - 'pyproject.toml'
+              - 'scripts/build_binary.sh'
+              - '.github/workflows/run-tests.yaml'
+              - 'tests/test_binary_smoke.py'
+
+  lint-and-typecheck:
+    needs: [changes]
+    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'lint-unit')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Lint with ruff
+        run: ruff check nanolayer tests
+      - name: Type-check with mypy
+        run: mypy nanolayer tests
+
+  unit-tests:
+    needs: [changes]
+    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'lint-unit')) }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Run offline unit tests
+        run: python -m pytest -m 'not (integration or packaging or binary)'
+
+  packaging-test:
+    needs: [changes]
+    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'packaging-registry')) }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install packaging test dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Build, upload and test the installed CLI
+        run: python -m pytest -m packaging -v tests/test_packaging.py
 
   run-tests:
-    needs: [changes]  
-    if: ${{ (needs.changes.outputs.relevant_files == 'true') || (github.event_name	== 'workflow_dispatch') }}
+    needs: [changes]
+    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'integration')) }}
 
     strategy:
       fail-fast: false
       matrix:
         config:
-          - {
-            subtest_dir: "tests/installers/apt"
-          }
-          - {
-            subtest_dir: "tests/installers/apt_get"
-          }
-          - {
-            subtest_dir: "tests/installers/aptitude"
-          }
-          - {
-            subtest_dir: "tests/installers/gh_release"
-          }
-
+          - name: "pkg-managers"
+            subtest_dir: "tests/installers/apt tests/installers/apt_get tests/installers/apk tests/installers/aptitude"
+          - name: "gh-release-and-feature"
+            subtest_dir: "tests/installers/gh_release tests/installers/devcontainer_feature"
 
     runs-on: ubuntu-latest
-    
+
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: "Install latest devcontainer CLI"
         run: npm install -g @devcontainers/cli
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
-    
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v2
+        uses: docker/setup-buildx-action@v4
 
-      - name: "yest docker platform"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: "Test docker platform"
         run: |
           DOCKER_DEFAULT_PLATFORM=linux/arm64 docker run -t ubuntu uname -a
 
-      - name: "Set up Python 3.8"
-        uses: actions/setup-python@v4
+      - name: "Set up Python 3.14"
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.8"
+          python-version: "3.14"
+
       - name: "Install python dependencies"
         run: |
-          python -m pip install --upgrade pip 
-          python -m pip install --upgrade build setuptools wheel  setuptools-scm
-          pip install -r requirements.txt -r requirements-dev.txt
-      - name: "Test with pytest"
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade build setuptools wheel setuptools-scm
+          python -m pip install -e '.[dev]'
+
+      - name: Run Docker-backed integration tests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python -m pytest -s -v ${{ matrix.config.subtest_dir }}
+          python -m pytest -m integration -s -v ${{ matrix.config.subtest_dir }}
+
+  registry-integration:
+    needs: [changes]
+    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'packaging-registry')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Check the live OCI registry
+        run: python -m pytest -m integration -v tests/utils
+
+  binary-smoke-test:
+    needs: [changes]
+    if: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'binary')) || (github.event_name != 'workflow_dispatch' && (github.ref == 'refs/heads/main' || needs.changes.outputs.packaging_files == 'true')) }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Build binary in Bookworm container
+        env:
+          CONTAINER_IMAGE: python:3.14-slim-bookworm
+          BINARY_NAME: nanolayer
+        run: bash scripts/build_binary.sh
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      - name: Smoke-test binary in bare container
+        env:
+          NANOLAYER_BINARY: ${{ github.workspace }}/dist/nanolayer
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pytest -m binary -s -v tests/test_binary_smoke.py

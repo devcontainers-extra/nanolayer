@@ -3,14 +3,16 @@ import os
 import platform
 import shutil
 import tempfile
-import urllib
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import Dict, List, Optional, Union
 
 from nanolayer.installers.gh_release.resolvers.asset_resolver import AssetResolver
 from nanolayer.installers.gh_release.resolvers.binary_resolver import BinaryResolver
 from nanolayer.installers.gh_release.resolvers.release_resolver import ReleaseResolver
 from nanolayer.installers.gh_release.utils.archive import Archive
+from nanolayer.utils.github import github_urlopen
+from nanolayer.utils.http import urlopen_with_retry
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
 logger = logging.getLogger(__name__)
@@ -31,21 +33,22 @@ class GHReleaseInstaller:
         pass
 
     @classmethod
-    def _get_asset(cls, url: str, headers: Optional[Dict[str, str]] = None) -> bytes:
-        if not url.startswith("http"):
-            raise ValueError("only http/https links are permited")
+    def _get_asset(cls, url: str, headers: dict[str, str] | None = None) -> bytes:
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("only http/https links are permitted")
 
-        if headers is None:
-            headers = {}
+        req_headers = dict(headers) if headers is not None else {}
+        hostname = (urllib.parse.urlparse(url).hostname or "").lower()
 
-        if "User-Agent" not in headers:
-            headers["User-Agent"] = "nanolayer"
+        if hostname == "api.github.com":
+            req_headers.setdefault("Accept", "application/octet-stream")
+            with github_urlopen(url, extra_headers=req_headers) as response:
+                return response.read()
 
-        request = urllib.request.Request(url=url, headers=headers)
-
-        response = urllib.request.urlopen(request)  # nosec
-
-        return response.read()
+        req_headers.setdefault("User-Agent", "nanolayer")
+        request = urllib.request.Request(url=url, headers=req_headers)
+        with urlopen_with_retry(request) as response:
+            return response.read()
 
     @classmethod
     def _download_asset(cls, url: str, target: Path) -> None:
@@ -60,26 +63,21 @@ class GHReleaseInstaller:
 
     @classmethod
     def _resolve_and_validate_dir(
-        cls, dir_location: Optional[Union[str, Path]], default: str
+        cls, dir_location: str | Path | None, default: str
     ) -> Path:
         # todo: return based on linux distro
-
-        if dir_location is None:
-            dir_location = default
-
-        if isinstance(dir_location, str):
-            dir_location = Path(dir_location)
+        resolved = Path(default if dir_location is None else dir_location)
 
         assert (
-            not dir_location.is_file()
-        ), f"{dir_location} should be a folder - got file"
+            not resolved.is_file()
+        ), f"{resolved} should be a folder - got file"
 
-        dir_location.mkdir(parents=True, exist_ok=True)
+        resolved.mkdir(parents=True, exist_ok=True)
 
-        return dir_location
+        return resolved
 
     @classmethod
-    def _recursive_chmod(cls, dir_location: str, permissions: str) -> None:
+    def _recursive_chmod(cls, dir_location: str | Path, permissions: str) -> None:
         octal_permissions = int(permissions, base=8)
         os.chmod(dir_location, octal_permissions)
         if os.path.isdir(dir_location):
@@ -93,24 +91,21 @@ class GHReleaseInstaller:
     def install(
         cls,
         repo: str,
-        binary_names: List[str],
-        lib_name: Optional[str] = None,
-        bin_location: Optional[Union[str, Path]] = None,
-        lib_location: Optional[Union[str, Path]] = None,
-        asset_regex: Optional[str] = None,
+        binary_names: list[str],
+        lib_name: str | None = None,
+        bin_location: str | Path | None = None,
+        lib_location: str | Path | None = None,
+        asset_regex: str | None = None,
         version: str = "latest",
         force: bool = False,
-        release_tag_regex: Optional[str] = None,
+        release_tag_regex: str | None = None,
         filter_assets_by_architecture: bool = True,
         filter_assets_by_platform: bool = True,
         filter_assets_by_misc: bool = True,
         filter_assets_by_bitness: bool = True,
+        prerelease: bool = False,
     ) -> None:
         if lib_name is None or lib_name == "":
-            if len(binary_names) > 1:
-                raise ValueError(
-                    "If multiple binary names given, lib name has to be given as well"
-                )
             lib_name = binary_names[0]
 
         if "linux" not in platform.system().lower():
@@ -119,29 +114,32 @@ class GHReleaseInstaller:
             )
 
         # will raise an exception if bin_location is given and is not a directory
-        bin_location = cls._resolve_and_validate_dir(
+        resolved_bin_location = cls._resolve_and_validate_dir(
             bin_location, cls.DEFAULT_BIN_LOCATION
         )
-        lib_location = cls._resolve_and_validate_dir(
+        resolved_lib_location = cls._resolve_and_validate_dir(
             lib_location, cls.DEFAULT_LIB_LOCATION
         )
 
-        final_binary_locations = []
+        final_binary_locations: list[Path] = []
         for binary_name in binary_names:
-            final_binary_location = bin_location.joinpath(binary_name)
+            final_binary_location = resolved_bin_location.joinpath(binary_name)
             if final_binary_location.exists() and not force:
                 raise cls.GHReleaseInstallerError(
                     f"target {final_binary_location} already exists"
                 )
             final_binary_locations.append(final_binary_location)
 
-        # Will raise an exception if release for the requested version does not exists
+        # Will raise an exception if release for the requested version does not exist
         release_version = ReleaseResolver.resolve(
-            asked_version=version, repo=repo, release_tag_regex=release_tag_regex
+            asked_version=version,
+            repo=repo,
+            release_tag_regex=release_tag_regex,
+            prerelease=prerelease,
         )
 
         try:
-            # will raise an exception if more or less than a single asset can meet the requirments
+            # will raise an exception if more or less than a single asset can meet the requirements
             resolved_asset = AssetResolver.resolve(
                 repo=repo,
                 release_version=release_version,
@@ -151,15 +149,16 @@ class GHReleaseInstaller:
                 filter_assets_by_bitness=filter_assets_by_bitness,
                 filter_assets_by_platform=filter_assets_by_platform,
                 filter_assets_by_misc=filter_assets_by_misc,
+                stable_only=version == "latest" and not prerelease,
             )
-        except AssetResolver.NoReleaseError as e:
+        except AssetResolver.NoReleaseError:
             release_version = ReleaseResolver.resolve(
                 asked_version=version,
                 repo=repo,
                 release_tag_regex=release_tag_regex,
                 use_github_api=True,
+                prerelease=prerelease,
             )
-            # will raise an exception if more or less than a single asset can meet the requirments
             resolved_asset = AssetResolver.resolve(
                 repo=repo,
                 release_version=release_version,
@@ -169,66 +168,67 @@ class GHReleaseInstaller:
                 filter_assets_by_bitness=filter_assets_by_bitness,
                 filter_assets_by_platform=filter_assets_by_platform,
                 filter_assets_by_misc=filter_assets_by_misc,
+                stable_only=False,
             )
 
-        logger.warning("resolved asset: %s", resolved_asset.name)
+        logger.info("resolved asset: %s", resolved_asset.name)
 
         with tempfile.TemporaryDirectory() as tempdir:
-            tempdir = Path(tempdir)
+            tempdir_path = Path(tempdir)
 
-            temp_asset_path = tempdir.joinpath("temp_asset")
-            temp_extraction_path = tempdir.joinpath("temp_extraction")
+            temp_asset_path = tempdir_path.joinpath("temp_asset")
+            temp_extraction_path = tempdir_path.joinpath("temp_extraction")
             cls._download_asset(
                 url=resolved_asset.browser_download_url, target=temp_asset_path
             )
-            if not Archive.is_archive(temp_asset_path):
+            if not Archive.is_archive(str(temp_asset_path)):
+                if len(binary_names) > 1:
+                    raise cls.GHReleaseInstallerError(
+                        f"Asset {resolved_asset.name!r} is not an archive; "
+                        "install separate assets in separate commands."
+                    )
                 from nanolayer.installers.gh_release.utils.compressed_file import (
                     get_compressed_file,
                 )
 
                 compressed_file = get_compressed_file(temp_asset_path)
                 if compressed_file is None:
-                    logger.warning("asset recognized as a binary")
-
-                    if len(binary_names) > 1:
-                        raise cls.GHReleaseInstallerError(
-                            "multiple binary names given but the resolved asset is a single binary file"
-                        )
+                    logger.info("asset recognized as a binary")
 
                     # assumes regular binary
                     shutil.copyfile(temp_asset_path, final_binary_locations[0])
                 else:
-                    logger.warning(
+                    logger.info(
                         "asset recognized as a %s file", compressed_file.mime_type
                     )
-                    with open(final_binary_locations[0], "wb") as f:
+                    with compressed_file, open(final_binary_locations[0], "wb") as f:
                         f.write(compressed_file.accessor.read())
 
                 cls._recursive_chmod(final_binary_locations[0], cls.BIN_PERMISSIONS)
 
             else:
-                logger.warning("asset recognized as an archive file")
+                logger.info("asset recognized as an archive file")
 
                 archive_member_names = BinaryResolver.resolve(
-                    temp_asset_path, binary_names
+                    str(temp_asset_path), binary_names
                 )
                 assert len(archive_member_names) == len(
                     binary_names
-                ), "amount of resolved archive members does not match the amount of binary names gived"
-                logger.warning(
+                ), "amount of resolved archive members does not match the amount of binary names given"
+                logger.info(
                     "binary members found in archive are: %s", str(archive_member_names)
                 )
 
-                with Archive(temp_asset_path) as archive_file:
+                with Archive(str(temp_asset_path)) as archive_file:
                     if len(archive_file.get_file_members()) > len(binary_names):
-                        logger.warning(
+                        logger.info(
                             "archive recognized as library (contains additional files outside of requested binaries)"
                         )
                         # In case other files in same dir, assume lib dir.
                         # extracting to lib location and soft link the target into bin location
-                        target_lib_location = lib_location.joinpath(lib_name)
+                        target_lib_location = resolved_lib_location.joinpath(lib_name)
 
-                        logger.warning(
+                        logger.info(
                             "extracting %s into %s",
                             resolved_asset.name,
                             target_lib_location,
@@ -239,7 +239,7 @@ class GHReleaseInstaller:
                                 f"{target_lib_location} already exists"
                             )
 
-                        archive_file.extractall(temp_extraction_path)
+                        archive_file.extractall(str(temp_extraction_path))
 
                         try:
                             shutil.copytree(
@@ -255,7 +255,7 @@ class GHReleaseInstaller:
                         # execute permissions
                         cls._recursive_chmod(target_lib_location, cls.BIN_PERMISSIONS)
                         for (
-                            binary_name,
+                            _binary_name,
                             final_binary_location,
                             archive_member_name,
                         ) in zip(
@@ -264,7 +264,7 @@ class GHReleaseInstaller:
                             lib_binary_location = target_lib_location.joinpath(
                                 archive_member_name
                             )
-                            logger.warning(
+                            logger.info(
                                 "linking %s to %s",
                                 lib_binary_location,
                                 final_binary_location,
@@ -284,10 +284,10 @@ class GHReleaseInstaller:
                         ):
                             # In case of a single file, copy it into bin location and rename it as the target name
                             archive_file.extract(
-                                archive_member_name, temp_extraction_path
+                                archive_member_name, str(temp_extraction_path)
                             )
                             if archive_member_name != binary_name:
-                                logger.warning(
+                                logger.info(
                                     "renaming %s to %s",
                                     archive_member_name,
                                     binary_name,
