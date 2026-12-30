@@ -156,6 +156,29 @@ def test_urlopen_with_retry_retries_403_only_with_retry_after(
     assert plain_403_attempts == 1
 
 
+def test_retry_delay_parses_http_date_and_caps_duration() -> None:
+    import email.utils
+    from datetime import datetime, timedelta, timezone
+
+    future_date = email.utils.format_datetime(
+        datetime.now(timezone.utc) + timedelta(seconds=60), usegmt=True
+    )
+    future_err = _make_http_error(
+        "https://api.github.com/rate_limit", 429, {"Retry-After": future_date}
+    )
+    assert http_mod._retry_delay(0, 0.5, future_err) == http_mod.MAX_RETRY_AFTER_SECONDS
+    future_err.close()
+
+    past_date = email.utils.format_datetime(
+        datetime.now(timezone.utc) - timedelta(seconds=5), usegmt=True
+    )
+    past_err = _make_http_error(
+        "https://api.github.com/rate_limit", 429, {"Retry-After": past_date}
+    )
+    assert http_mod._retry_delay(2, 0.5, past_err) == 0.0
+    past_err.close()
+
+
 def test_archive_extract_blocks_zip_slip_and_extracts_safe_archives(
     tmp_path: Path,
 ) -> None:

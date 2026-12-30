@@ -1,5 +1,4 @@
 import io
-import json
 import os
 import tarfile
 import urllib.error
@@ -84,6 +83,37 @@ def test_bare_x86_rejected_when_explicit_x86_64_exists(
 
     resolved = AssetResolver.resolve("org/tool", "v1.0.0", ["tool"])
     assert resolved.name == "tool_linux_x86_64.tar.gz"
+
+    with pytest.raises(
+        AssetResolver.AssetResolverError, match="incompatible architecture"
+    ):
+        AssetResolver.resolve(
+            "org/tool",
+            "v1.0.0",
+            ["tool"],
+            asset_regex=r"^tool_linux_x86\.tar\.gz$",
+        )
+
+
+def test_bare_x86_fallback_ignores_foreign_platform_x86_64(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_linux_target(monkeypatch)
+    assets = _make_assets(
+        [
+            "opengrep_manylinux_x86",
+            "opengrep_manylinux_aarch64",
+            "opengrep_osx_x86_64",
+        ]
+    )
+    monkeypatch.setattr(
+        AssetResolver,
+        "_get_release_assets",
+        classmethod(lambda cls, repo, ver, stable_only=False: assets),
+    )
+
+    resolved = AssetResolver.resolve("opengrep/opengrep", "v1.0.0", ["opengrep"])
+    assert resolved.name == "opengrep_manylinux_x86"
 
 
 def test_compact_platform_arch_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,6 +242,39 @@ def test_numeric_semver_sorting_and_prerelease_precedence(
         ReleaseResolver.get_latest_git_version_tag("org/repo", prerelease=True)
         == "v1.0.0-rc.10"
     )
+
+    # Regression guard: major version must not be swallowed by prefix matching.
+    monkeypatch.setattr(
+        ReleaseResolver,
+        "get_version_tags",
+        classmethod(lambda cls, repo, regex=None: ["v0.9.0", "v1.0.0", "v0.19.5"]),
+    )
+    assert ReleaseResolver.get_latest_git_version_tag("org/repo") == "v1.0.0"
+
+    # Multi-part (4-segment) versions and attached alpha prefixes sort numerically.
+    monkeypatch.setattr(
+        ReleaseResolver,
+        "get_version_tags",
+        classmethod(
+            lambda cls, repo, regex=None: ["v1.2.3", "v1.2.3.4", "v1.2.3.10"]
+        ),
+    )
+    assert ReleaseResolver.get_latest_git_version_tag("org/repo") == "v1.2.3.10"
+
+    monkeypatch.setattr(
+        ReleaseResolver,
+        "get_version_tags",
+        classmethod(lambda cls, repo, regex=None: ["go1.23.4", "go2.0.0", "go1.9.0"]),
+    )
+    assert ReleaseResolver.get_latest_git_version_tag("org/repo") == "go2.0.0"
+
+    monkeypatch.setattr(ReleaseResolver, "_git_exists", classmethod(lambda cls: True))
+    monkeypatch.setattr(
+        ReleaseResolver,
+        "get_version_tags",
+        classmethod(lambda cls, repo, regex=None: ["0.15.13"]),
+    )
+    assert ReleaseResolver.resolve("v0.15.13", "astral-sh/ruff") == "0.15.13"
 
 
 def test_release_resolver_clear_404_diagnostic(

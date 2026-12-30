@@ -32,6 +32,7 @@ class _StaticResponse:
 
 def test_github_urlopen_falls_back_unauthenticated_on_401(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_bad_token")
     seen_auth_headers: list[str | None] = []
@@ -59,16 +60,18 @@ def test_github_urlopen_falls_back_unauthenticated_on_401(
 
     monkeypatch.setattr(github_mod, "urlopen_with_retry", fake_urlopen_with_retry)
 
-    with github_urlopen(
-        "https://api.github.com/rate_limit",
-        extra_headers={"X-Custom": "keep-me"},
-        timeout=12.5,
-    ) as resp:
-        assert json.loads(resp.read().decode("utf-8")) == {"ok": True}
+    with caplog.at_level("WARNING", logger="nanolayer.utils.github"):
+        with github_urlopen(
+            "https://api.github.com/rate_limit",
+            extra_headers={"X-Custom": "keep-me"},
+            timeout=12.5,
+        ) as resp:
+            assert json.loads(resp.read().decode("utf-8")) == {"ok": True}
 
     assert err_fp.closed is True
     assert seen_auth_headers == ["Bearer ghp_bad_token", None]
     assert seen_custom_headers == ["keep-me", "keep-me"]
+    assert any("HTTP 401" in rec.message for rec in caplog.records)
 
 
 def test_github_urlopen_reraises_401_when_unauthenticated(

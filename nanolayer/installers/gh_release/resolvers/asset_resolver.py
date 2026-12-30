@@ -42,7 +42,7 @@ class AssetResolver:
     COMPACT_PLATFORM_ARCH_REGEX = re.compile(
         r"(?i)(?<![a-z0-9])"
         r"(linux|darwin|macos|osx|windows|win|freebsd|netbsd|openbsd)"
-        r"(amd64|x86[_-]?64|x64|arm64|aarch64|armv[567](?:hf|l)?|armhf|arm32|arm"
+        r"(amd64|x86[_-]?64|x64|x86|arm[_-]?64|aarch[_-]?64|armv[567](?:hf|l)?|armhf|arm32|arm"
         r"|i?386|i?686|ppc64(?:le)?|s390x?|riscv64|loongarch64|loong64"
         r"|mips(?:64)?(?:el)?|sparc(?:64)?)"
         r"(?![a-z0-9])"
@@ -137,6 +137,7 @@ class AssetResolver:
                 return json.loads(response.read())
         except HTTPError as e:
             if e.code == 404:
+                e.close()
                 raise cls.NoReleaseError(
                     f"no release exists for repo:{repo} and tag: {tag}"
                 ) from e
@@ -242,7 +243,10 @@ class AssetResolver:
         distro_name = distro.value if distro else "unknown distro"
         target = f"Linux/{arch.value}/{bitness.value}/{distro_name}/{abi}"
         context = f"{repo} tag {release_version!r} on {target}"
-        assets = cls._get_release_assets(repo, release_version, stable_only=stable_only)
+        all_assets = cls._get_release_assets(
+            repo, release_version, stable_only=stable_only
+        )
+        assets = all_assets
         if asset_regex is not None:
             regex = re.compile(asset_regex)
             assets = [asset for asset in assets if regex.search(asset.name)]
@@ -251,11 +255,25 @@ class AssetResolver:
                     f"No matches found for --asset-regex {asset_regex!r}: {context}"
                 )
 
+        linux_or_neutral_assets = [
+            asset
+            for asset in all_assets
+            if not any(
+                cls._has_token(pattern, asset.name)
+                for os_type, pattern in cls.PLATFORM_REGEX_MAP.items()
+                if os_type != cls.PlatformType.LINUX
+            )
+            and not any(
+                re.search(pattern, asset.name, re.I)
+                for pattern in cls.MISC_REGEX_MAP.values()
+            )
+        ]
+        arch_reference_assets = linux_or_neutral_assets or all_assets
         bare_x86_as_x86_64 = (
             arch == LinuxInformationDesk.Architecture.x86_64
             and not any(
                 LinuxInformationDesk.Architecture.x86_64 in cls._architectures(a.name)
-                for a in assets
+                for a in arch_reference_assets
             )
         )
 

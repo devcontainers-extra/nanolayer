@@ -100,6 +100,10 @@ def github_urlopen(
     except urllib.error.HTTPError as exc:
         if exc.code == 401 and "Authorization" in headers:
             exc.close()
+            logger.warning(
+                "GitHub token rejected (HTTP 401) for %s; retrying without authentication.",
+                url,
+            )
             fallback_headers = get_github_headers(extra_headers, include_auth=False)
             fallback_req = urllib.request.Request(url=url, headers=fallback_headers)
             try:

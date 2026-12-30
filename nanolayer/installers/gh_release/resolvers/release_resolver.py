@@ -18,15 +18,16 @@ class ReleaseResolver:
 
     GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z+\-\_|.]+)\\?$"
     PRERELEASE_TAG_REGEX = re.compile(
-        r"(?i)(?:(?:^|[-._])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+)*"
+        r"(?i)(?:(?:^|[-._/])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+)*"
         r"|\d(?:alpha|beta|rc)\d*"
-        r"|(?:^|[-._])v?\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)"
+        r"|(?:^|[-._/])v?\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)"
         r"(?:\+[0-9A-Za-z.-]+)?$"
     )
     SEMVER_TAG_REGEX = re.compile(
-        r"^(?:.*?[-_/.])?[vV]?"
-        r"(?P<major>\d+)\.(?P<minor>\d+)(?:\.(?P<patch>\d+))?"
-        r"(?:[-._]?(?P<prerelease>[0-9A-Za-z][0-9A-Za-z.-]*))?"
+        r"^(?:.*?(?:[-_/.]|(?<=[A-Za-z])(?=\d)))??[vV]?"
+        r"(?P<release>\d+(?:\.\d+)+)"
+        r"(?:-(?P<hyphen_pre>[0-9A-Za-z][0-9A-Za-z._-]*)"
+        r"|[_.]?(?P<alpha_pre>[A-Za-z][0-9A-Za-z._-]*))?"
         r"(?:\+[0-9A-Za-z.-]+)?$"
     )
 
@@ -72,7 +73,7 @@ class ReleaseResolver:
 
     @classmethod
     def valid_version(cls, value: str) -> bool:
-        normalized_value = value.lstrip("v")
+        normalized_value = value.lstrip("vV")
         return bool(normalized_value) and (
             normalized_value[0].isalpha() or normalized_value[0].isdigit()
         )
@@ -94,7 +95,7 @@ class ReleaseResolver:
         cls, version: str
     ) -> tuple[
         int,
-        tuple[int, int, int],
+        tuple[int, ...],
         int,
         tuple[tuple[int, int, str], ...],
         tuple[tuple[int, int, str], ...],
@@ -102,16 +103,15 @@ class ReleaseResolver:
         normalized = version.removeprefix("v").removeprefix("V")
         match = cls.SEMVER_TAG_REGEX.match(version)
         if match is not None:
-            core = (
-                int(match.group("major")),
-                int(match.group("minor")),
-                int(match.group("patch") or 0),
-            )
-            prerelease_str = match.group("prerelease")
+            parts = [int(p) for p in match.group("release").split(".")]
+            while parts and parts[-1] == 0:
+                parts.pop()
+            core = tuple(parts)
+            prerelease_str = match.group("hyphen_pre") or match.group("alpha_pre")
             is_stable = 0 if (prerelease_str or cls.is_prerelease_tag(version)) else 1
             prerelease_key: list[tuple[int, int, str]] = []
             if prerelease_str:
-                for ident in re.split(r"[.-]", prerelease_str):
+                for ident in re.split(r"[._-]", prerelease_str):
                     if not ident:
                         continue
                     if ident.isdigit():
@@ -126,7 +126,7 @@ class ReleaseResolver:
                 cls._tokenize_natural(normalized),
             )
         is_stable = 0 if cls.is_prerelease_tag(version) else 1
-        return (0, (0, 0, 0), is_stable, (), cls._tokenize_natural(normalized))
+        return (0, (), is_stable, (), cls._tokenize_natural(normalized))
 
     @classmethod
     def get_latest_git_version_tag(
@@ -180,6 +180,7 @@ class ReleaseResolver:
                 release_dicts = json.loads(response.read())
         except HTTPError as exc:
             if exc.code == 404:
+                exc.close()
                 raise cls.ReleaseResolverError(
                     f"GitHub repository or releases not found (HTTP 404) for {repo!r}. "
                     "Verify the repository exists, is accessible (or set GITHUB_TOKEN), "
@@ -231,6 +232,7 @@ class ReleaseResolver:
                 return not json.loads(response.read()).get("draft", False)
         except HTTPError as e:
             if e.code == 404:
+                e.close()
                 return False
             raise
 
@@ -252,14 +254,20 @@ class ReleaseResolver:
                 repo, release_tag_regex, prerelease=prerelease
             )
 
+        candidates = [asked_version]
+        if asked_version.startswith(("v", "V")):
+            if len(asked_version) > 1:
+                candidates.append(asked_version[1:])
+        else:
+            candidates.append(f"v{asked_version}")
+
         if cls._git_exists() and not use_github_api:
             versions = cls.get_version_tags(repo, release_tag_regex)
-            if asked_version in versions:
-                return asked_version
-            if f"v{asked_version}" in versions:
-                return f"v{asked_version}"
+            for candidate in candidates:
+                if candidate in versions:
+                    return candidate
         else:
-            for candidate in (asked_version, f"v{asked_version}"):
+            for candidate in candidates:
                 if (
                     release_tag_regex is not None
                     and re.match(release_tag_regex, candidate) is None

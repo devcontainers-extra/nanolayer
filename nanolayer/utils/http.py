@@ -1,6 +1,7 @@
 import email.utils
 import http.client
 import logging
+import math
 import time
 import urllib.error
 import urllib.request
@@ -34,7 +35,7 @@ def _retry_delay(
         if retry_after is not None:
             try:
                 parsed = float(retry_after)
-                if parsed >= 0:
+                if math.isfinite(parsed) and parsed >= 0:
                     return min(parsed, MAX_RETRY_AFTER_SECONDS)
             except ValueError:
                 try:
@@ -42,8 +43,7 @@ def _retry_delay(
                     if dt.tzinfo is None:
                         dt = dt.replace(tzinfo=timezone.utc)
                     delta = (dt - datetime.now(timezone.utc)).total_seconds()
-                    if delta >= 0:
-                        return min(delta, MAX_RETRY_AFTER_SECONDS)
+                    return min(max(delta, 0.0), MAX_RETRY_AFTER_SECONDS)
                 except (TypeError, ValueError, OverflowError):
                     pass
     return backoff_seconds * (2**attempt)
