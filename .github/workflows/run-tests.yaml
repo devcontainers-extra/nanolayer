@@ -114,7 +114,7 @@ jobs:
       matrix:
         config:
           - name: "pkg-managers"
-            subtest_dir: "tests/installers/apt tests/installers/apt_get tests/installers/apk tests/installers/aptitude"
+            subtest_dir: "tests/installers/apt tests/installers/apt_get tests/installers/apk tests/installers/aptitude tests/installers/dnf"
           - name: "gh-release-and-feature"
             subtest_dir: "tests/installers/gh_release tests/installers/devcontainer_feature"
 
