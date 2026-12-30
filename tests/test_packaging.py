@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 import venv
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,10 @@ def test_build_upload_and_install_from_local_pypi(tmp_path: Path) -> None:
     wheels = list(dist_dir.glob("*.whl"))
     sdists = list(dist_dir.glob("*.tar.gz"))
     assert len(wheels) == len(sdists) == 1, "Expected one wheel and one source distribution"
+    with zipfile.ZipFile(wheels[0]) as whl:
+        assert any(name.endswith("/LICENSE") for name in whl.namelist()), (
+            "Expected LICENSE file to be bundled in the wheel"
+        )
     built_files = [str(wheels[0]), str(sdists[0])]
     _, built_version, _, _ = parse_wheel_filename(wheels[0].name)
 

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: "Reference stage from next-steps.md to run"
+        description: "Reference stage from docs/next-steps.md to run"
         required: false
         default: "all"
         type: choice
@@ -17,6 +17,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.inputs.stage || 'all' }}
+  cancel-in-progress: true
 
 jobs:
   stage-0-1-static-and-unit:

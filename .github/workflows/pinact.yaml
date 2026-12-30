@@ -1,0 +1,90 @@
+name: Pin GitHub Actions
+
+on:
+  schedule:
+    # Run once a month on the 1st at 06:00 UTC
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-pinned:
+    name: Verify GitHub Actions are SHA-pinned
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pinact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --repo suzuki-shunsuke/pinact --pattern 'pinact_linux_amd64.tar.gz' -D /tmp
+          tar -xzf /tmp/pinact_linux_amd64.tar.gz -C /usr/local/bin pinact
+          pinact --version
+
+      - name: Check pinned action versions
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pinact run --check
+
+  update-pinned:
+    name: Update and pin GitHub Actions to commit SHAs
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install pinact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --repo suzuki-shunsuke/pinact --pattern 'pinact_linux_amd64.tar.gz' -D /tmp
+          tar -xzf /tmp/pinact_linux_amd64.tar.gz -C /usr/local/bin pinact
+          pinact --version
+
+      - name: Pin and update action versions
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pinact run -u
+
+      - name: Create or update pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet -- .github/workflows; then
+            echo "All GitHub Actions are already pinned and up to date."
+            exit 0
+          fi
+
+          BRANCH="chore/pinact-update"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add .github/workflows
+          git commit -m "ci: pin and update GitHub Actions via pinact"
+          git push --force origin "$BRANCH"
+
+          if gh pr list --head "$BRANCH" --state open --json number --jq 'length' | grep -q '^0$'; then
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "ci: pin and update GitHub Actions" \
+              --body "Automated monthly update by \`pinact run -u\` to review GitHub Actions versions and pin them to full commit SHAs."
+          else
+            echo "Updated existing PR on branch $BRANCH."
+          fi

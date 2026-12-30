@@ -867,10 +867,19 @@ dev = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "black" },
+    { name = "build" },
     { name = "mypy" },
-    { name = "natsort" },
-    { name = "pydantic" },
-    { name = "typer" },
+    { name = "packaging" },
+    { name = "pyinstaller" },
+    { name = "pypiserver" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "setuptools" },
+    { name = "setuptools-scm" },
+    { name = "twine" },
+    { name = "wheel" },
 ]
 
 [package.metadata]
@@ -897,10 +906,19 @@ provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "mypy", specifier = ">=2.5.0" },
-    { name = "natsort", specifier = ">=8.4.0" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "typer", specifier = ">=0.31.0" },
+    { name = "black", specifier = ">=24.0.0,<27.0.0" },
+    { name = "build", specifier = ">=1.2.0,<2.0.0" },
+    { name = "mypy", specifier = ">=1.10.0,<3.0.0" },
+    { name = "packaging", specifier = ">=24.0.0,<27.0.0" },
+    { name = "pyinstaller", specifier = ">=6.22.0,<7.0.0" },
+    { name = "pypiserver", specifier = ">=2.4.0,<3.0.0" },
+    { name = "pytest", specifier = ">=8.0.0,<10.0.0" },
+    { name = "pytest-cov", specifier = ">=5.0.0,<7.0.0" },
+    { name = "ruff", specifier = ">=0.8.0,<1.0.0" },
+    { name = "setuptools", specifier = ">=70.0.0,<85.0.0" },
+    { name = "setuptools-scm", specifier = ">=8.0.0,<10.0.0" },
+    { name = "twine", specifier = ">=6.0.0,<8.0.0" },
+    { name = "wheel", specifier = ">=0.43.0,<1.0.0" },
 ]
 
 [[package]]
