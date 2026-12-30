@@ -23,6 +23,8 @@ def test_pyproject_release_metadata_and_typed_marker() -> None:
     project = data["project"]
     assert project["name"] == "nanolayer"
     assert "version" in project["dynamic"]
+    assert project["license"] == "MIT"
+    assert project["license-files"] == ["LICENSE"]
     assert project["requires-python"] == ">=3.12"
     assert project["scripts"]["nanolayer"] == "nanolayer.__main__:main"
 
@@ -34,6 +36,7 @@ def test_pyproject_release_metadata_and_typed_marker() -> None:
     pkg_data = data["tool"]["setuptools"]["package-data"]["nanolayer"]
     assert "py.typed" in pkg_data
     assert "setuptools_scm" in data["tool"]
+    assert any(req.startswith("setuptools>=77") for req in data["build-system"]["requires"])
     assert any("setuptools-scm" in req for req in data["build-system"]["requires"])
 
 
