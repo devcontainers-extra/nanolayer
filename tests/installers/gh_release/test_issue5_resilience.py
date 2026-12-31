@@ -295,6 +295,20 @@ def test_release_resolver_clear_404_diagnostic(
     ):
         ReleaseResolver.get_latest_release_tag("org/archived-or-missing")
 
+    monkeypatch.setattr(ReleaseResolver, "_git_exists", classmethod(lambda cls: True))
+    monkeypatch.setattr(
+        rr_mod.subprocess,
+        "run",
+        lambda args, **_kw: rr_mod.subprocess.CompletedProcess(
+            args, 128, stdout="", stderr="remote: Repository not found.\n"
+        ),
+    )
+    with pytest.raises(
+        ReleaseResolver.ReleaseResolverError,
+        match=r"HTTP 404.*org/archived-or-missing",
+    ):
+        ReleaseResolver.resolve("latest", "org/archived-or-missing")
+
 
 def test_gh_release_installer_unlinks_temp_archive_before_copytree(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

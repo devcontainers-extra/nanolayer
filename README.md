@@ -113,8 +113,8 @@ Installs packages with `--no-install-recommends` (for `apt-get` and `apt`), clea
 
 ```shell
 nanolayer install apt-get jq,curl
-nanolayer install apt neovim --ppas ppa:neovim-ppa/stable
-nanolayer install aptitude neovim --ppas ppa:neovim-ppa/stable --force-ppas-on-non-ubuntu
+nanolayer install apt git --ppas ppa:git-core/ppa
+nanolayer install aptitude git --ppas ppa:git-core/ppa --force-ppas-on-non-ubuntu
 ```
 
 Key options:

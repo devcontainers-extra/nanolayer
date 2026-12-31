@@ -16,6 +16,9 @@ class ReleaseResolver:
     class ReleaseResolverError(Exception):
         pass
 
+    class _GitRemoteError(Exception):
+        pass
+
     GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z+\-\_|.]+)\\?$"
     PRERELEASE_TAG_REGEX = re.compile(
         r"(?i)(?:(?:^|[-._/])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+)*"
@@ -56,20 +59,23 @@ class ReleaseResolver:
             text=True,
             check=False,
         )
-        if response.returncode == 0:
-            matches = [
-                re.findall(cls.GIT_VERSION_TAG_REGEX, line.strip())
-                for line in response.stdout.splitlines()
-            ]
-            # merge match tuples into a full version string
-            stringified_matches = [match[0] for match in matches if len(match) == 1]
+        if response.returncode != 0:
+            raise cls._GitRemoteError(
+                response.stderr.strip() or f"exit code {response.returncode}"
+            )
 
-            if release_tag_regex is not None:
-                stringified_matches = cls._filter_tags_by_regex(
-                    stringified_matches, release_tag_regex
-                )
-            return stringified_matches
-        return []
+        matches = [
+            re.findall(cls.GIT_VERSION_TAG_REGEX, line.strip())
+            for line in response.stdout.splitlines()
+        ]
+        # merge match tuples into a full version string
+        stringified_matches = [match[0] for match in matches if len(match) == 1]
+
+        if release_tag_regex is not None:
+            stringified_matches = cls._filter_tags_by_regex(
+                stringified_matches, release_tag_regex
+            )
+        return stringified_matches
 
     @classmethod
     def valid_version(cls, value: str) -> bool:
@@ -246,11 +252,18 @@ class ReleaseResolver:
         prerelease: bool = False,
     ) -> str:
         if asked_version == "latest":
-            if use_github_api or not cls._git_exists():
-                return cls.get_latest_release_tag(
-                    repo, release_tag_regex, prerelease=prerelease
-                )
-            return cls.get_latest_git_version_tag(
+            if not use_github_api and cls._git_exists():
+                try:
+                    return cls.get_latest_git_version_tag(
+                        repo, release_tag_regex, prerelease=prerelease
+                    )
+                except cls._GitRemoteError as exc:
+                    logger.debug(
+                        "git ls-remote failed for %s (%s); falling back to GitHub Releases API",
+                        repo,
+                        exc,
+                    )
+            return cls.get_latest_release_tag(
                 repo, release_tag_regex, prerelease=prerelease
             )
 
@@ -261,8 +274,18 @@ class ReleaseResolver:
         else:
             candidates.append(f"v{asked_version}")
 
+        versions: list[str] | None = None
         if cls._git_exists() and not use_github_api:
-            versions = cls.get_version_tags(repo, release_tag_regex)
+            try:
+                versions = cls.get_version_tags(repo, release_tag_regex)
+            except cls._GitRemoteError as exc:
+                logger.debug(
+                    "git ls-remote failed for %s (%s); falling back to GitHub Releases API",
+                    repo,
+                    exc,
+                )
+
+        if versions is not None:
             for candidate in candidates:
                 if candidate in versions:
                     return candidate
